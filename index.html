@@ -290,6 +290,10 @@ table.t{width:100%;border-collapse:collapse;font-size:.84rem}
 .tono-pizarra .nav .count{color:#2A1714}
 
 .seg.tres{grid-template-columns:repeat(3,1fr)}
+.seg.cuatro{grid-template-columns:repeat(4,1fr)} .seg.cuatro button{font-size:.8rem;padding:8px 3px;line-height:1.2}
+@media (max-width:520px){.seg.cuatro{grid-template-columns:1fr 1fr}}
+.tipo.alnegocio{background:var(--warn-soft);color:var(--ink)}
+.partes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .otro-box{background:var(--accent-soft);border-radius:10px;padding:10px 12px}
 .hist div b{font-variant-numeric:tabular-nums}
 .warn-t{color:var(--warn)}
@@ -516,12 +520,17 @@ async function anotarOtro(o, email){
 }
 async function anotarTarjeta(t, email){
   const hoy=new Date().toLocaleString('es-AR');
-  if(t.nueva){ const x=t.nueva;
-    if(x.tipo==='hermana' && (!['Mica','Anto','Cele'].includes(x.de)||x.de===x.quien)) throw new Error('Elegí quién prestó y a quién, que sean distintas.');
-    if(!['Mica','Anto','Cele'].includes(x.quien)||!x.que||!isNum(x.monto)||x.monto<=0||!(x.cuotas>=1&&x.cuotas<=24)) throw new Error('Revisá los datos de la compra.');
-    const tipo = x.tipo==='prestamo'?'Préstamo':x.tipo==='hermana'?'Entre hermanas':'Tarjeta';
-    await agregarFilas(TARJETA,[[hoy, x.quien, tipo, "'"+String(x.que).slice(0,80), x.monto, x.cuotas, x.anio, x.mes, 0, email||'', x.tipo==='hermana'?x.de:'']]);
-    await registrar([[hoy, email||'sin mail', tipo+' · '+(x.tipo==='hermana'?x.de+' le prestó a '+x.quien:x.quien), MESES[x.mes-1], '(vacío)', x.monto, `${x.que} en ${x.cuotas} cuota${x.cuotas>1?'s':''}`]]);
+  const nuevas = t.nuevas || (t.nueva?[t.nueva]:[]);
+  if(nuevas.length){
+    const HER=['Mica','Anto','Cele'], TIPOS={tarjeta:'Tarjeta',prestamo:'Préstamo',hermana:'Entre hermanas',alnegocio:'Al negocio'};
+    nuevas.forEach(x=>{
+      if(!TIPOS[x.tipo]) throw new Error('Elegí qué es.');
+      if(x.tipo==='hermana' && (!HER.includes(x.de)||x.de===x.quien)) throw new Error('Elegí quién prestó y a quién, que sean distintas.');
+      if(!HER.includes(x.quien)||!x.que||!isNum(x.monto)||x.monto<=0||!(x.cuotas>=1&&x.cuotas<=24)) throw new Error('Revisá los datos.');
+    });
+    const comp = nuevas.length>1 ? ' (compartido entre '+nuevas.map(x=>x.quien).join(' y ')+')' : '';
+    await agregarFilas(TARJETA, nuevas.map(x=>[hoy, x.quien, TIPOS[x.tipo], "'"+String(x.que).slice(0,80), x.monto, x.cuotas, x.anio, x.mes, 0, email||'', x.tipo==='hermana'?x.de:'']));
+    await registrar(nuevas.map(x=>[hoy, email||'sin mail', TIPOS[x.tipo]+' · '+(x.tipo==='hermana'?x.de+' le prestó a '+x.quien:x.tipo==='alnegocio'?x.quien+' le prestó al negocio':x.quien), MESES[x.mes-1], '(vacío)', x.monto, `${x.que} en ${x.cuotas} cuota${x.cuotas>1?'s':''}${comp}`]));
   }
   if(t.descontar&&t.descontar.length){
     // se controla que cada fila siga siendo la misma compra antes de marcarla
@@ -619,7 +628,7 @@ function parsear(d){
   const cobrado=[...Array(12)].map((_,m)=>col(ingresos,m)+deOtros('ingreso',m));
   const pagado=[...Array(12)].map((_,m)=>col(gastos,m)+deOtros('pago',m));
   // compras personales con la tarjeta del negocio
-  const tarjeta=(d.tarjeta||[]).map((r,k)=>({fila:k+2,fecha:r[0],quien:r[1],tipo:String(r[2]).toLowerCase().startsWith('pr')?'prestamo':String(r[2]).toLowerCase().startsWith('entre')?'hermana':'tarjeta',de:String(r[10]||''),que:String(r[3]||'').replace(/^'/,''),monto:isNum(r[4])?r[4]:0,cuotas:isNum(r[5])&&r[5]>=1?r[5]:1,anio:isNum(r[6])?r[6]:null,mes:isNum(r[7])?r[7]:null,descontadas:isNum(r[8])?r[8]:(/^saldad/i.test(String(r[8]))?(isNum(r[5])?r[5]:1):0),saldada:/^saldad/i.test(String(r[8]))})).filter(t=>t.quien&&t.monto&&t.anio&&t.mes&&(t.tipo!=='hermana'||t.de));
+  const tarjeta=(d.tarjeta||[]).map((r,k)=>({fila:k+2,fecha:r[0],quien:r[1],tipo:String(r[2]).toLowerCase().startsWith('pr')?'prestamo':String(r[2]).toLowerCase().startsWith('entre')?'hermana':String(r[2]).toLowerCase().startsWith('al neg')?'alnegocio':'tarjeta',de:String(r[10]||''),que:String(r[3]||'').replace(/^'/,''),monto:isNum(r[4])?r[4]:0,cuotas:isNum(r[5])&&r[5]>=1?r[5]:1,anio:isNum(r[6])?r[6]:null,mes:isNum(r[7])?r[7]:null,descontadas:isNum(r[8])?r[8]:(/^saldad/i.test(String(r[8]))?(isNum(r[5])?r[5]:1):0),saldada:/^saldad/i.test(String(r[8]))})).filter(t=>t.quien&&t.monto&&t.anio&&t.mes&&(t.tipo!=='hermana'||t.de));
   const reparto={}; de('reparto').forEach(f=>{ reparto[f.concepto.replace('Reparto ','')]=f; });
   const fondo=filas.find(f=>f.tipo==='fondo');
   // unidades
@@ -937,61 +946,92 @@ function cuotaDe(t){ return Math.round(t.monto/t.cuotas); }
 function cuotasHasta(t,m){ const n=idxMes(M.anio,m)-idxMes(t.anio,t.mes)+1; return Math.max(0,Math.min(n,t.cuotas)); }
 function cuotaEnMes(t,m){ const k=idxMes(M.anio,m)-idxMes(t.anio,t.mes); return k>=0&&k<t.cuotas; }
 function descuentos(m){ const out={Mica:[],Anto:[],Cele:[]};
-  (M.tarjeta||[]).forEach(t=>{ if(!t.saldada&&cuotaEnMes(t,m)&&out[t.quien]) out[t.quien].push(t); });
+  (M.tarjeta||[]).forEach(t=>{ if(!t.saldada&&t.tipo!=='alnegocio'&&cuotaEnMes(t,m)&&out[t.quien]) out[t.quien].push(t); });
   return out; }
 const totalDesc = l => sum(l.map(cuotaDe));
-// lo que le devuelven a quien prestó (préstamos entre hermanas)
+// lo que le devuelven a quien prestó: préstamos entre hermanas, o plata que una le puso al negocio
 function creditos(m){ const out={Mica:[],Anto:[],Cele:[]};
-  (M.tarjeta||[]).forEach(t=>{ if(!t.saldada&&t.tipo==='hermana'&&cuotaEnMes(t,m)&&out[t.de]) out[t.de].push(t); });
+  (M.tarjeta||[]).forEach(t=>{ if(t.saldada||!cuotaEnMes(t,m)) return;
+    if(t.tipo==='hermana'&&out[t.de]) out[t.de].push(t);
+    if(t.tipo==='alnegocio'&&out[t.quien]) out[t.quien].push(t); });
   return out; }
-const TIPO_TXT = {tarjeta:'Tarjeta',prestamo:'Préstamo del negocio',hermana:'Entre hermanas'};
+const quienDevuelve = t => t.tipo==='alnegocio'?'el negocio':t.quien;
+const TIPO_TXT = {tarjeta:'Tarjeta',prestamo:'Préstamo del negocio',hermana:'Entre hermanas',alnegocio:'Al negocio'};
 function estadoCompra(t){
   const hasta=cuotasHasta(t,mesSel);
   if(t.saldada) return {st:1,txt:'Saldada por afuera'};
   if(t.descontadas>=t.cuotas) return {st:1,txt:'Saldada'};
   if(t.descontadas<hasta-(cuotaEnMes(t,mesSel)?1:0)) return {st:3,txt:'Falta descontar'};
-  if(cuotaEnMes(t,mesSel)) return {st:2,txt:`Se descuenta en ${MESES[mesSel-1]}`};
+  if(cuotaEnMes(t,mesSel)) return {st:2,txt:`${t.tipo==='alnegocio'?'Se le devuelve':'Se descuenta'} en ${MESES[mesSel-1]}`};
   return {st:4,txt:`Empieza en ${MESES[t.mes-1]}`};
 }
-let tj={quien:store.get('tjQuien','Anto'),tipo:store.get('tjTipo','tarjeta'),de:store.get('tjDe','Cele')};
+let tj={quienes:(()=>{ const q=store.get('tjQuienes',null); return Array.isArray(q)&&q.length?q:[store.get('tjQuien','Anto')]; })(),tipo:store.get('tjTipo','tarjeta'),de:store.get('tjDe','Cele')};
 function vTarjeta(){
   const m=mesSel, i=m-1, d=descuentos(m), c=creditos(m);
   const lista=[...(M.tarjeta||[])].reverse();
-  const her=tj.tipo==='hermana';
+  const her=tj.tipo==='hermana', neg=tj.tipo==='alnegocio';
+  // al negocio lo presta una sola; entre hermanas, quien presta no puede deber
+  if(neg&&tj.quienes.length>1) tj.quienes=[tj.quienes[0]];
+  if(her) tj.quienes=tj.quienes.filter(h=>h!==tj.de);
+  if(!tj.quienes.length) tj.quienes=[['Anto','Mica','Cele'].find(h=>!her||h!==tj.de)];
   $('app').innerHTML=`
   <div class="stats">${['Mica','Anto','Cele'].map(h=>{ const n=totalDesc(c[h])-totalDesc(d[h]);
-      const sub=[].concat(d[h].map(t=>'− '+esc(t.que)),c[h].map(t=>'+ le devuelve '+esc(t.quien))).join(' · ');
+      const sub=[].concat(d[h].map(t=>'− '+esc(t.que)),c[h].map(t=>'+ le devuelve '+esc(quienDevuelve(t)))).join(' · ');
       return stat(h+' · en el reparto de '+MESES[i],n,sub||'Nada este mes',n<0?'warn':'ok'); }).join('')}
     ${stat('Total del mes',totalDesc([].concat(d.Mica,d.Anto,d.Cele)),'Se descuenta del reparto')}</div>
   <div class="two">
-    <section><div class="sec-head"><h2>Anotar algo a descontar</h2><p>Una compra personal con la tarjeta del negocio, plata que el negocio le prestó a alguna, o un préstamo entre ustedes.</p></div>
+    <section><div class="sec-head"><h2>Anotar algo a descontar</h2><p>Una compra personal con la tarjeta del negocio, plata que el negocio le prestó a alguna, un préstamo entre ustedes, o plata que una le puso al negocio.</p></div>
       <form class="card form" id="f-tj">
-        <div class="field"><span class="lbl">¿Qué es?</span><div class="seg tres" id="tj-tipo">${['tarjeta','prestamo','hermana'].map(t=>`<button type="button" data-t="${t}" aria-pressed="${tj.tipo===t}">${t==='tarjeta'?'Compra con la tarjeta':t==='prestamo'?'Préstamo del negocio':'Entre hermanas'}</button>`).join('')}</div></div>
+        <div class="field"><span class="lbl">¿Qué es?</span><div class="seg cuatro" id="tj-tipo">${['tarjeta','prestamo','hermana','alnegocio'].map(t=>`<button type="button" data-t="${t}" aria-pressed="${tj.tipo===t}">${t==='tarjeta'?'Compra con la tarjeta':t==='prestamo'?'Préstamo del negocio':t==='hermana'?'Entre hermanas':'Le prestó al negocio'}</button>`).join('')}</div></div>
         ${her?`<div class="field"><span class="lbl">¿Quién prestó?</span><div class="seg tres" id="tj-de">${['Mica','Anto','Cele'].map(h=>`<button type="button" data-h="${h}" aria-pressed="${tj.de===h}">${h}</button>`).join('')}</div></div>`:''}
-        <div class="field"><span class="lbl">${her?'¿A quién?':'¿Quién?'}</span><div class="seg tres" id="tj-quien">${['Mica','Anto','Cele'].map(h=>`<button type="button" data-h="${h}" aria-pressed="${tj.quien===h}">${h}</button>`).join('')}</div></div>
-        <div class="field"><label for="tj-que">Detalle</label><input id="tj-que" type="text" maxlength="80" autocomplete="off" placeholder="${tj.tipo==='tarjeta'?'Ej: regalo para la novia':'Ej: para el arreglo del auto'}"></div>
+        <div class="field"><span class="lbl">${neg?'¿Quién puso la plata?':her?'¿A quién? <small class="muted">(podés marcar dos)</small>':'¿Quién? <small class="muted">(podés marcar dos)</small>'}</span><div class="seg tres" id="tj-quien">${['Mica','Anto','Cele'].map(h=>`<button type="button" data-h="${h}" aria-pressed="${tj.quienes.includes(h)}" ${her&&h===tj.de?'disabled':''}>${h}</button>`).join('')}</div></div>
+        <div class="field"><label for="tj-que">Detalle</label><input id="tj-que" type="text" maxlength="80" autocomplete="off" placeholder="${tj.tipo==='tarjeta'?'Ej: regalo para la novia':neg?'Ej: para pagar AySA, la cuenta estaba en cero':'Ej: para el arreglo del auto'}"></div>
         <div class="row2 wide">
           <div class="field"><label for="tj-monto">Monto total</label><input id="tj-monto" class="monto" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></div>
-          <div class="field"><label for="tj-cuotas">Se descuenta en</label><select id="tj-cuotas">${[1,2,3,4,6,9,12,18].map(c=>`<option value="${c}">${c===1?'una sola vez':c+' cuotas'}</option>`).join('')}</select></div>
+          <div class="field"><label for="tj-cuotas">${neg?'Se le devuelve en':'Se descuenta en'}</label><select id="tj-cuotas">${[1,2,3,4,6,9,12,18].map(c=>`<option value="${c}">${c===1?'una sola vez':c+' cuotas'}</option>`).join('')}</select></div>
         </div>
-        <div class="field"><label for="tj-mes">${tj.tipo==='tarjeta'?'Primera cuota en el resumen de':'Se empieza a devolver en el reparto de'}</label><select id="tj-mes">${MESES.map((x,k)=>`<option value="${k+1}" ${k===i?'selected':''}>${cap(x)} ${M.anio}</option>`).join('')}</select></div>
-        <small class="muted" id="tj-hint">Se le descuenta de su reparto cada mes que cae una cuota.</small>
+        ${tj.quienes.length>1?`<div class="field"><span class="lbl">Parte de cada una</span><div class="partes">${tj.quienes.map((h,k)=>`<div class="field"><label for="tj-p${k}">${h}</label><input id="tj-p${k}" class="monto" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></div>`).join('')}</div></div>`:''}
+        <div class="field"><label for="tj-mes">${tj.tipo==='tarjeta'?'Primera cuota en el resumen de':neg?'Se le devuelve en el reparto de':'Se empieza a devolver en el reparto de'}</label><select id="tj-mes">${MESES.map((x,k)=>`<option value="${k+1}" ${k===i?'selected':''}>${cap(x)} ${M.anio}</option>`).join('')}</select></div>
+        <small class="muted" id="tj-hint"></small>
         <div class="actions"><button class="btn primary" type="submit">${tj.tipo==='tarjeta'?'Anotar compra':'Anotar préstamo'}</button></div>
       </form></section>
     <section><div class="sec-head"><h2>Anotados</h2><span class="pill ${lista.some(t=>estadoCompra(t).st===3)?'s3':lista.some(t=>estadoCompra(t).st===2)?'s2':'s1'}">${lista.length} en total</span></div>
       <div class="card">${lista.length?lista.map(t=>{ const e=estadoCompra(t);
-        return `<div class="aj tj s${e.st}"><span>${t.tipo==='hermana'?`<b>${esc(t.de)}</b> le prestó a <b>${esc(t.quien)}</b>`:`<b>${esc(t.quien)}</b>`} · <span class="tipo ${t.tipo}">${TIPO_TXT[t.tipo]}</span> ${esc(t.que)}</span><span class="pill s${e.st}">${e.txt}</span>
-          <small>${fmt(t.monto)}${t.cuotas>1?` en ${t.cuotas} cuotas de ${fmt(cuotaDe(t))}`:''} · desde ${MESES[t.mes-1]} · ${t.tipo==='hermana'?'devueltas':'descontadas'} ${t.descontadas} de ${t.cuotas}</small>
+        return `<div class="aj tj s${e.st}"><span>${t.tipo==='hermana'?`<b>${esc(t.de)}</b> le prestó a <b>${esc(t.quien)}</b>`:t.tipo==='alnegocio'?`<b>${esc(t.quien)}</b> le prestó al negocio`:`<b>${esc(t.quien)}</b>`} · <span class="tipo ${t.tipo}">${TIPO_TXT[t.tipo]}</span> ${esc(t.que)}</span><span class="pill s${e.st}">${e.txt}</span>
+          <small>${fmt(t.monto)}${t.cuotas>1?` en ${t.cuotas} cuotas de ${fmt(cuotaDe(t))}`:''} · desde ${MESES[t.mes-1]} · ${t.tipo==='hermana'||t.tipo==='alnegocio'?'devueltas':'descontadas'} ${t.descontadas} de ${t.cuotas}</small>
           <span class="tj-acc">${t.descontadas<t.cuotas?`<button type="button" class="btn link" data-acc="saldar" data-fila="${t.fila}">Saldado por afuera</button>`:''}<button type="button" class="btn link danger-l" data-acc="borrar" data-fila="${t.fila}">Borrar</button></span></div>`; }).join(''):'<div class="empty">Todavía no hay nada anotado.</div>'}</div></section>
   </div>
   <section class="card how"><h2>Cómo funciona</h2>
     <p><b>Entre hermanas:</b> una le prestó plata suya a otra. En cada reparto, a quien debe se le descuenta la cuota y a quien prestó se le suma. El negocio no pone ni saca nada.</p>
+    <p><b>Le prestó al negocio:</b> una puso plata suya en la cuenta del negocio (por ejemplo, para pagar una factura cuando no alcanzaba). En <a href="#repartos">Repartos</a> esa plata sale primero de la ganancia y se le suma solo a ella, hasta devolvérsela.</p>
+    <p><b>Para dos a la vez:</b> si una pagó algo por las otras dos, o compraron algo entre dos, marcá las dos. El monto se divide a la mitad y podés cambiar cuánto le toca a cada una.</p>
     <p><b>Préstamo del negocio:</b> la plata salió de la cuenta del negocio. En <a href="#repartos">Repartos</a> se le descuenta a quien la pidió, en las cuotas que elijan, hasta devolverla.</p>
     <p><b>Compra con la tarjeta:</b> el resumen lo paga el negocio, así que esa compra baja la ganancia de las tres. Por eso la cuota del mes <b>vuelve al pozo</b> y se reparte, y después <b>se le descuenta solo a quien compró</b>. Al final cada una queda como si hubiera pagado lo suyo.</p></section>`;
   $('tj-tipo').querySelectorAll('button').forEach(b=>b.onclick=()=>{ tj.tipo=b.dataset.t; store.set('tjTipo',tj.tipo); render(); });
   if($('tj-de')) $('tj-de').querySelectorAll('button').forEach(b=>b.onclick=()=>{ tj.de=b.dataset.h; store.set('tjDe',tj.de); $('tj-de').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b)); });
-  $('tj-quien').querySelectorAll('button').forEach(b=>b.onclick=()=>{ tj.quien=b.dataset.h; store.set('tjQuien',tj.quien); $('tj-quien').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b)); });
-  const hint=()=>{ const v=parseMonto($('tj-monto').value), c=+$('tj-cuotas').value; $('tj-hint').textContent = v&&!isNaN(v)?(c>1?`${c} cuotas de ${fmt(v/c)}, se descuentan de ${MESES[+$('tj-mes').value-1]} en adelante.`:`Se descuenta ${fmt(v)} en el reparto de ${MESES[+$('tj-mes').value-1]}.`):'Se le descuenta de su reparto cada mes que cae una cuota.'; };
+  $('tj-quien').querySelectorAll('button').forEach(b=>b.onclick=()=>{ const h=b.dataset.h; if(b.disabled) return;
+    if(neg) tj.quienes=[h];
+    else if(tj.quienes.includes(h)){ if(tj.quienes.length>1) tj.quienes=tj.quienes.filter(x=>x!==h); }
+    else tj.quienes=tj.quienes.length>=2?[tj.quienes[1],h]:tj.quienes.concat(h);
+    tj.quienes=['Mica','Anto','Cele'].filter(x=>tj.quienes.includes(x));
+    store.set('tjQuienes',tj.quienes);
+    const guardado={que:$('tj-que').value,monto:$('tj-monto').value,cuotas:$('tj-cuotas').value,mes:$('tj-mes').value};
+    render(); $('tj-que').value=guardado.que; $('tj-monto').value=guardado.monto; $('tj-cuotas').value=guardado.cuotas; $('tj-mes').value=guardado.mes; $('tj-monto').dispatchEvent(new Event('input',{bubbles:true})); });
+  // con dos hermanas: por defecto mitad y mitad; si cambiás una parte, la otra se ajusta sola
+  const dos=tj.quienes.length>1;
+  const repartir=()=>{ if(!dos) return; const v=parseMonto($('tj-monto').value); if(!v||isNaN(v)){ $('tj-p0').value=''; $('tj-p1').value=''; return; }
+    const a=Math.round(v/2); $('tj-p0').value=nro(a); $('tj-p1').value=nro(v-a); };
+  if(dos){ $('tj-monto').addEventListener('input',repartir);
+    [0,1].forEach(k=>$('tj-p'+k).addEventListener('input',()=>{ const v=parseMonto($('tj-monto').value), p=parseMonto($('tj-p'+k).value);
+      if(v&&!isNaN(v)&&!isNaN(p)&&p<=v) $('tj-p'+(1-k)).value=nro(v-p); })); }
+  const partes=()=>{ const v=parseMonto($('tj-monto').value); if(!dos) return [v]; return [0,1].map(k=>parseMonto($('tj-p'+k).value)); };
+  const hint=()=>{ const v=parseMonto($('tj-monto').value), c=+$('tj-cuotas').value, mes=MESES[+$('tj-mes').value-1];
+    if(!v||isNaN(v)){ $('tj-hint').textContent = neg?'Se le devuelve en el reparto, antes de repartir la ganancia.':'Se le descuenta de su reparto cada mes que cae una cuota.'; return; }
+    const ps=partes(), txt=(x)=>c>1?`${c} cuotas de ${fmt(x/c)}`:fmt(x);
+    if(neg){ $('tj-hint').textContent = c>1?`Se le devuelven ${txt(v)} desde ${mes}.`:`Se le devuelven ${fmt(v)} en el reparto de ${mes}.`; return; }
+    $('tj-hint').textContent = dos ? tj.quienes.map((h,k)=>`${h}: ${isNaN(ps[k])?'—':txt(ps[k])}`).join(' · ')+` · desde ${mes}.`
+      : (c>1?`${c} cuotas de ${fmt(v/c)}, se descuentan de ${mes} en adelante.`:`Se descuenta ${fmt(v)} en el reparto de ${mes}.`); };
+  hint();
   void 0;
   $('f-tj').addEventListener('input',hint); $('f-tj').addEventListener('change',hint);
   // botones de cada anotado: el primer toque pide confirmar, el segundo lo hace
@@ -1006,9 +1046,13 @@ function vTarjeta(){
   $('f-tj').onsubmit=async e=>{ e.preventDefault(); if(ocupado) return;
     const que=$('tj-que').value.trim(), v=parseMonto($('tj-monto').value), c=+$('tj-cuotas').value, mm=+$('tj-mes').value;
     if(!que){ toast('Escribí el detalle.',true); $('tj-que').focus(); return; }
-    if(her && tj.de===tj.quien){ toast('Quien presta y a quien le prestan tienen que ser distintas.',true); return; }
+    if(her && tj.quienes.includes(tj.de)){ toast('Quien presta y a quien le prestan tienen que ser distintas.',true); return; }
     if(!v||isNaN(v)||v<0){ toast('Escribí el monto total.',true); return; }
-    await anotar([], her?`Préstamo de ${tj.de} a ${tj.quien} anotado`:`${tj.tipo==='prestamo'?'Préstamo':'Compra'} de ${tj.quien} anotado`, null, {tarjeta:{nueva:{tipo:tj.tipo,quien:tj.quien,de:her?tj.de:'',que,monto:v,cuotas:c,anio:M.anio,mes:mm}}});
+    const ps=partes();
+    if(dos && (ps.some(p=>!p||isNaN(p)||p<=0) || Math.abs(ps[0]+ps[1]-v)>1)){ toast(`Las partes tienen que sumar ${fmt(v)}.`,true); return; }
+    const nuevas=tj.quienes.map((h,k)=>({tipo:tj.tipo,quien:h,de:her?tj.de:'',que,monto:ps[k],cuotas:c,anio:M.anio,mes:mm}));
+    const nombres=tj.quienes.join(' y ');
+    await anotar([], neg?`Préstamo de ${nombres} al negocio anotado`:her?`Préstamo de ${tj.de} a ${nombres} anotado`:`${tj.tipo==='prestamo'?'Préstamo':'Compra'} de ${nombres} anotado`, null, {tarjeta:{nuevas}});
   };
 }
 
@@ -1020,9 +1064,11 @@ function vRepartos(){
   const aysaPend = aysaRow && aysaRow.estados[i]!==1 ? (M.aysaReserva||0) : 0;
   const usdMeta = store.get('usdMeta',META_USD);
   const fondoPesosMeta = Math.round(usdMeta*tc);
-  const desc = descuentos(m), cred = creditos(m), todos=[].concat(desc.Mica,desc.Anto,desc.Cele), descTot = totalDesc(todos), pozoTj = totalDesc(todos.filter(t=>t.tipo==='tarjeta'));
+  const desc = descuentos(m), cred = creditos(m), todos=[].concat(desc.Mica,desc.Anto,desc.Cele), pozoTj = totalDesc(todos.filter(t=>t.tipo==='tarjeta'));
+  const alNeg = [].concat(cred.Mica,cred.Anto,cred.Cele).filter(t=>t.tipo==='alnegocio'), devNeg = totalDesc(alNeg);
+  const descTot = totalDesc(todos)+devNeg;
   const libre = Math.max(0,n.g-aysaPend-fondoPesosMeta);
-  const sug = Math.floor((libre+pozoTj)/3/10000)*10000;
+  const sug = Math.floor(Math.max(0,libre+pozoTj-devNeg)/3/10000)*10000;
   const rep=M.reparto, hermanas=['Mica','Anto','Cele'].filter(h=>rep[h]);
   const origen = store.get('origen','Santa Elena');
   const fondoEn = store.get('fondoEn','usd');
@@ -1047,7 +1093,8 @@ function vRepartos(){
         <div><span>Dejar para AySA <small class="muted">${aysaPend?'(factura estimada)':'(ya está pagada)'}</small></span><span class="num">− ${fmt(aysaPend)}</span></div>
         <div><span>Apartar para el fondo <small class="muted">(${usd(usdMeta)})</small></span><span class="num">− ${fmt(fondoPesosMeta)}</span></div>
         ${pozoTj?`<div><span>Compras personales con la tarjeta <small class="muted">(vuelven al pozo)</small></span><span class="num">+ ${fmt(pozoTj)}</span></div>`:''}
-        <div><span>Se puede repartir</span><span class="num">${fmt(libre+pozoTj)}</span></div>
+        ${alNeg.map(t=>`<div><span>Devolverle a ${esc(t.quien)} <small class="muted">(le prestó al negocio: ${esc(t.que)})</small></span><span class="num">− ${fmt(cuotaDe(t))}</span></div>`).join('')}
+        <div><span>Se puede repartir</span><span class="num">${fmt(Math.max(0,libre+pozoTj-devNeg))}</span></div>
       </div></section>
     <section><div class="sec-head"><h2>Anotar el reparto</h2><p>${descTot?'A quien tiene algo a descontar se le resta su parte.':'Mismo monto para '+hermanas.join(', ')+'.'}</p></div>
       <form class="card form" id="f-rep">
@@ -1057,7 +1104,7 @@ function vRepartos(){
         </div>
         <small class="muted" id="rep-hint"></small>
         ${descTot?`<div class="field"><span class="lbl">Le queda a cada una</span><div class="hist" id="rep-cada">${hermanas.map(h=>{
-          const partes=[].concat(desc[h].map(t=>`<span class="warn-t">− ${fmt(cuotaDe(t))} ${esc(t.que)}${t.cuotas>1?' '+cuotasHasta(t,m)+'/'+t.cuotas:''}</span>`), cred[h].map(t=>`<span class="ok-t">+ ${fmt(cuotaDe(t))} le devuelve ${esc(t.quien)}</span>`));
+          const partes=[].concat(desc[h].map(t=>`<span class="warn-t">− ${fmt(cuotaDe(t))} ${esc(t.que)}${t.cuotas>1?' '+cuotasHasta(t,m)+'/'+t.cuotas:''}</span>`), cred[h].map(t=>`<span class="ok-t">+ ${fmt(cuotaDe(t))} le devuelve ${esc(quienDevuelve(t))}</span>`));
           return `<div data-h="${h}"><span>${h}</span><span>${partes.length?partes.join(' · '):'sin cambios'}</span><b class="num"></b></div>`; }).join('')}</div></div>`:''}
         <small class="muted">Hoy: ${hermanas.map(h=>h+' '+(valorTxt(rep[h].valores[i])||'—')).join(' · ')} · <button type="button" class="btn link" id="rep-sug">Usar sugerido</button></small>
         <div class="actions"><button class="btn primary" type="submit" data-modo="poner">Anotar</button><button class="btn" type="submit" data-modo="sumar">Sumar a lo anotado</button></div>
@@ -1096,7 +1143,7 @@ function vRepartos(){
     const conDesc = !(modo==='sumar' && hermanas.some(h=>isNum(rep[h].valores[i])));
     const items=hermanas.map(h=>{ const f=rep[h], act=f.valores[i], dsc=conDesc?totalDesc(desc[h]):0, crd=conDesc?totalDesc(cred[h]):0, val=v-dsc+crd;
       return {fila:f.fila,mes:m,concepto:f.concepto,detalle:`${fmt(v)} de ${o}${dsc?' − a descontar '+fmt(dsc):''}${crd?' + le devuelven '+fmt(crd):''}${modo==='sumar'&&isNum(act)?' (sumado)':''}`,valor: modo==='sumar'&&isNum(act) ? `=${act}+${val}` : val}; });
-    const descontar = conDesc ? [].concat(desc.Mica,desc.Anto,desc.Cele).map(t=>({fila:t.fila,quien:t.quien,que:t.que,descontadas:Math.max(t.descontadas,cuotasHasta(t,m))})) : [];
+    const descontar = conDesc ? [].concat(desc.Mica,desc.Anto,desc.Cele,alNeg).map(t=>({fila:t.fila,quien:t.quien,que:t.que,descontadas:Math.max(t.descontadas,cuotasHasta(t,m))})) : [];
     await anotar(items, `Reparto de ${fmt(v)} (${o}) anotado${descTot&&conDesc?', con los descuentos':' para las tres'}`, null, descontar.length?{tarjeta:{descontar}}:null);
   };
   // fondo
