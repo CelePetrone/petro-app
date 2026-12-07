@@ -162,6 +162,18 @@ table.t{width:100%;border-collapse:collapse;font-size:.84rem}
 .aj:first-child{border-top:0}
 .aj small{grid-column:1;color:var(--muted);font-size:.78rem}
 .aj .pill{grid-row:1/3;grid-column:2;align-self:center}
+/* factura a Santa Elena */
+.fac{display:grid;gap:0;border-left:4px solid var(--warn)}
+.fac.s1{border-left-color:var(--ok)}
+.fac .fl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:9px 0;border-top:1px solid var(--line-2)}
+.fac .fl:first-child{border-top:0}
+.fac .fl small{color:var(--muted);font-size:.78rem}
+.fac .fl .num{grid-row:1/3;grid-column:2;align-self:center;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+.fac .fl.falta .num{color:var(--bad)}
+.fac .tot{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 0 4px;border-top:1px solid var(--line);font-weight:700;font-size:1.05rem;font-variant-numeric:tabular-nums}
+.fac .acc{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:10px}
+.fac .acc small{color:var(--muted);font-size:.78rem}
+.fac .tot span:last-child{white-space:nowrap}
 
 
 /* para revisar */
@@ -583,6 +595,8 @@ async function api(cuerpo){
   if(cuerpo.dolares) await anotarDolares(cuerpo.dolares, email);
   if(cuerpo.otro) await anotarOtro(cuerpo.otro, email);
   if(cuerpo.tarjeta) await anotarTarjeta(cuerpo.tarjeta, email);
+  if(cuerpo.factura){ const x=cuerpo.factura;
+    await registrar([[new Date().toLocaleString('es-AR'), email||'sin mail', x.hecha?FACTURA:FACTURA+' (desmarcada)', MESES[x.mes-1], '(vacío)', x.hecha?x.total:'(vacío)', x.detalle||'']]); }
   return {ok:true, quien:email, datos: await leerSheet()};
 }
 async function cargar(){
@@ -633,21 +647,23 @@ function parsear(d){
   const fondo=filas.find(f=>f.tipo==='fondo');
   // unidades
   const U=d.unidades||[], unidades=[];
+  const filaLocal=U.find((r,i)=>i>=3&&String(r[1]).trim().toLowerCase()==='local');
+  const alquilerLocal=filaLocal&&isNum(filaLocal[4])?filaLocal[4]:null;
   for(let i=3;i<U.length;i++){ const r=U[i]; if(r[3]!=='Sí'||!r[8]) continue;
     unidades.push({unidad:r[1],quien:r[2],alquiler:r[4],indice:`${r[6]} cada ${r[7]} meses`,proximo:new Date(r[8])}); }
   // AySA
   const A=d.aysa||[];
   const aysaReserva = A[7]&&isNum(A[7][12])?A[7][12]:null;
   const aysaMica = A[15]&&isNum(A[15][12])?A[15][12]:null;
-  let cobLocal=Array(12).fill(null);
-  for(let i=28;i<A.length;i++){ if(A[i][1]==='Mes'&&A[i][3]==='Local: AySA'){ for(let m=0;m<12;m++){ const v=(A[i+1+m]||[])[3]; cobLocal[m]=isNum(v)?v:null; } break; } }
+  let cobLocal=Array(12).fill(null), alqLocalMes=Array(12).fill(null);
+  for(let i=28;i<A.length;i++){ if(A[i][1]==='Mes'&&A[i][3]==='Local: AySA'){ for(let m=0;m<12;m++){ const r=A[i+1+m]||[]; cobLocal[m]=isNum(r[3])?r[3]:null; alqLocalMes[m]=isNum(r[2])?r[2]:null; } break; } }
   const F=d.fondo||[];
   const fondoMensual = F[4]&&isNum(F[4][4])?F[4][4]:null;
   const fondoPesos = F[4]&&isNum(F[4][8])?F[4][8]:null, fondoUSD = F[5]&&isNum(F[5][8])?F[5][8]:null;
   const usdMes = [...Array(12)].map((_,k)=>{ const r=F[13+k]||[]; return isNum(r[9])?r[9]:null; });
   const registro = (d.registro||[]).map(r=>({fecha:r[0],quien:r[1],concepto:r[2],mes:r[3],antes:r[4],ahora:r[5],detalle:r[6]||''}));
   const mesReunion = isNum(C[1][5])?C[1][5]:(new Date().getMonth()+1);
-  return {filas,secciones,ingresos,gastos,cobrado,pagado,reparto,fondo,unidades,aysaReserva,aysaMica,cobLocal,fondoMensual,fondoPesos,fondoUSD,usdMes,registro,otros,tarjeta,mesReunion,
+  return {filas,secciones,ingresos,gastos,cobrado,pagado,reparto,fondo,unidades,aysaReserva,aysaMica,cobLocal,fondoMensual,fondoPesos,fondoUSD,usdMes,registro,otros,tarjeta,mesReunion,alquilerLocal,alqLocalMes,
     anio:isNum(C[1][2])?C[1][2]:new Date().getFullYear(), leido:d.leido, demo:!!d.demo};
 }
 function grupoGasto(sec,c){
@@ -683,7 +699,7 @@ function render(){
   document.querySelectorAll('#nav a').forEach(a=>{ if(a.getAttribute('href')==='#'+v) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); });
   $('titulo').textContent=VISTAS[v];
   $('shell').classList.remove('open');
-  const n=pendientes(mesSel).filter(p=>p.mes===mesSel).length; $('nav-count').hidden=!n; $('nav-count').textContent=n;
+  const n=pendientes(mesSel).filter(p=>p.mes===mesSel).length+(factura(mesSel).hecha?0:1); $('nav-count').hidden=!n; $('nav-count').textContent=n;
   charts.forEach(c=>c.destroy()); charts=[];
   ({cargar:vCargar,meses:vMeses,repartos:vRepartos,tarjeta:vTarjeta,tablero:vTablero})[v]();
 }
@@ -781,19 +797,63 @@ function vCargar(){
   formCargar(); conectarRevisar();
 }
 
+// ---------- Factura a Santa Elena (el local) ----------
+// Se factura: alquiler actual + 42,5% de la factura de AySA del mes anterior + ABL del local (el último pagado)
+const FACTURA = 'Factura Santa Elena';
+function factura(m){
+  const i=m-1, aysa=M.gastos.find(f=>f.grupo==='AySA'), abl=M.filas.find(f=>/^abl/i.test(f.concepto)&&/local/i.test(f.concepto));
+  const alq = isNum(M.alqLocalMes[i])?M.alqLocalMes[i]:M.alquilerLocal;
+  const fa = aysa&&i>0&&isNum(aysa.valores[i-1])?aysa.valores[i-1]:null;
+  const ua = abl?ultimo(abl,m):null;
+  const lineas=[
+    {que:'Alquiler',det:'Alquiler actual del local',v:isNum(alq)?alq:null,falta:'Falta el alquiler en la hoja Unidades'},
+    {que:'AySA',det:fa!=null?`42,5% de la factura de ${MESES[i-1]} (${fmt(fa)})`:'',v:fa!=null?Math.round(fa*0.425):null,falta:i>0?`Falta la factura de AySA de ${MESES[i-1]}`:'Falta la factura de AySA de diciembre del año pasado'},
+    {que:'ABL local',det:ua?`El último pagado (${MESES[ua.k]})`:'',v:ua?ua.v:null,falta:'No hay ABL del local pagado antes de este mes'},
+  ];
+  const total=sum(lineas.map(l=>l.v||0)), completa=lineas.every(l=>l.v!=null);
+  // ¿ya se hizo? se mira la última marca de este mes en el Registro app
+  let reg=null; M.registro.forEach(r=>{ if(String(r.mes).toLowerCase()===MESES[i]&&String(r.concepto).startsWith(FACTURA)) reg=r; });
+  const hecha=!!reg&&reg.concepto===FACTURA;
+  return {m,lineas,total,completa,hecha,reg};
+}
+function facturaTexto(F){ return `Factura ${cap(MESES[F.m-1])} ${M.anio}\n`+F.lineas.map(l=>`${l.que}: ${l.v!=null?fmt(l.v):'falta'}`).join('\n')+`\nTotal: ${fmt(F.total)}`; }
+function facturaHTML(m){
+  const F=factura(m), st=F.hecha?1:2;
+  return `<section><div class="sec-head"><h2>Facturar a Santa Elena</h2><span class="pill s${F.hecha?1:F.completa?2:3}">${F.hecha?'Hecha':F.completa?'Falta hacerla':'Faltan datos'}</span></div>
+    <div class="card fac s${st}" style="max-width:560px">
+      ${F.lineas.map(l=>`<div class="fl${l.v==null?' falta':''}"><span>${l.que}</span><small>${l.v!=null?esc(l.det):esc(l.falta)}</small><span class="num">${l.v!=null?fmt(l.v):'Falta'}</span></div>`).join('')}
+      <div class="tot"><span>Total a facturar · ${cap(MESES[m-1])}</span><span>${fmt(F.total)}</span></div>
+      <div class="acc">
+        ${F.hecha?`<small><span class="ok-tick">✓</span>Hecha${F.reg&&F.reg.quien?' por '+esc(String(F.reg.quien).split('@')[0]):''}${F.reg&&F.reg.fecha?' el '+esc(String(F.reg.fecha).split(',')[0]):''}</small><button class="btn" type="button" id="fac-des">Desmarcar</button>`
+          :`<button class="btn primary" type="button" id="fac-ok">Ya la hice</button>`}
+        <button class="btn" type="button" id="fac-cop">Copiar detalle</button>
+      </div>
+    </div></section>`;
+}
+function conectarFactura(m){
+  const F=factura(m), marcar=hecha=>{ if(ocupado) return;
+    anotar([], hecha?'Factura de '+MESES[m-1]+' marcada como hecha':'Factura desmarcada', null,
+      {factura:{mes:m,hecha,total:F.total,detalle:F.lineas.map(l=>l.que+' '+(l.v!=null?nro(l.v):'falta')).join(' + ')}}); };
+  if($('fac-ok')) $('fac-ok').onclick=()=>marcar(true);
+  if($('fac-des')) $('fac-des').onclick=()=>marcar(false);
+  $('fac-cop').onclick=async()=>{ try{ await navigator.clipboard.writeText(facturaTexto(F)); toast('Detalle copiado'); }catch(e){ toast('No se pudo copiar',true); } };
+}
+
 // Versión B: los pendientes son una tabla y el monto se escribe ahí mismo
 function vCargarB(){
   const m=mesSel, n=numeros(m), todo=pendientes(m), pend=todo.filter(p=>p.mes===m), viejos=todo.filter(p=>p.mes!==m);
+  const fac=factura(m).hecha?0:1;
   // lo que se debe de meses anteriores va abajo, chiquito, agrupado por concepto
   const deOtros=lista=>{ if(!lista.length) return ''; const g=[];
     lista.forEach(p=>{ const x=g.find(y=>y.f===p.f); if(x) x.meses.push(p.mes); else g.push({f:p.f,meses:[p.mes]}); });
     return `<p class="viejos">(De otros meses se debe: ${g.map(x=>`<button type="button" class="btn link" data-fila="${x.f.fila}" data-mes="${x.meses[0]}" data-tipo="${esCobro(x.f)?'ingreso':'pago'}">${esc(x.f.concepto)} ${x.meses.map(k=>MES_C[k-1].toLowerCase()).join(', ')}</button>`).join(' · ')})</p>`; };
   const tabla=(titulo,items,vj)=>`<section><div class="sec-head"><h2>${titulo}</h2><span class="pill ${items.length?'s2':vj.length?'s3':'s1'}">${items.length?items.length+' de '+MESES[m-1]:'Al día en '+MESES[m-1]}</span></div>
     ${items.length?`<div class="card qlist">${items.map(p=>{ const u=ultimo(p.f,p.mes);
+      const ph = /santa elena/i.test(p.f.concepto)&&factura(p.mes).completa ? nro(factura(p.mes).total) : u?nro(u.v):'Monto';
       return `<form class="q s${p.st}" data-fila="${p.f.fila}" data-mes="${p.mes}">
         <span class="dot"></span>
         <span class="c">${esc(p.f.concepto)}<small>${p.st===3?'<b>Atrasado</b> · '+MESES[p.mes-1]:cap(MESES[p.mes-1])}${p.f.detalle?' · '+esc(p.f.detalle):''}</small></span>
-        <input type="text" inputmode="decimal" autocomplete="off" aria-label="Monto de ${esc(p.f.concepto)}" placeholder="${u?nro(u.v):'Monto'}">
+        <input type="text" inputmode="decimal" autocomplete="off" aria-label="Monto de ${esc(p.f.concepto)}" placeholder="${ph}">
         <button class="btn primary" type="submit">Anotar</button>
         <select aria-label="Otra opción"><option value="">···</option><option value="inquilino">Lo pagó el inquilino</option><option value="no corresponde">No corresponde</option><option value="pagado">Pagado (sin monto)</option></select>
       </form>`; }).join('')}</div>`:''}${deOtros(vj)}</section>`;
@@ -802,8 +862,9 @@ function vCargarB(){
     ${stat('Cobrado en '+MESES[m-1],n.c,'',pend.some(p=>esCobro(p.f))?'warn':'ok')}
     ${stat('Pagado en '+MESES[m-1],n.p,'',pend.some(p=>esPago(p.f)&&p.st===3)?'bad':pend.some(p=>esPago(p.f))?'warn':'ok')}
     ${stat('Ganancia',n.g,'Le toca a cada una '+fmt(n.g/3),'hi')}
-    ${stat('Pendientes de '+MESES[m-1],String(pend.length),viejos.length?`(${viejos.length} de otros meses)`:'',pend.length?'warn':viejos.length?'bad':'ok')}
+    ${stat('Pendientes de '+MESES[m-1],String(pend.length+fac),viejos.length?`(${viejos.length} de otros meses)`:'',pend.length+fac?'warn':viejos.length?'bad':'ok')}
   </div>
+  ${facturaHTML(m)}
   ${tabla('Para cobrar',pend.filter(p=>esCobro(p.f)),viejos.filter(p=>esCobro(p.f)))}
   ${tabla('Para pagar',pend.filter(p=>esPago(p.f)),viejos.filter(p=>esPago(p.f)))}
   <section><div class="sec-head"><h2>Próximos ajustes de alquiler</h2></div><div class="card">${ajustesHTML()}</div></section>
@@ -820,7 +881,7 @@ function vCargarB(){
   $('app').querySelectorAll('.viejos button').forEach(b=>b.onclick=()=>{
     cg={tipo:b.dataset.tipo,fila:+b.dataset.fila,mes:+b.dataset.mes}; formCargar();
     $('f-cg').scrollIntoView({behavior:'smooth',block:'center'}); setTimeout(()=>$('cg-monto').focus(),300); });
-  formCargar(); conectarRevisar();
+  formCargar(); conectarRevisar(); conectarFactura(m);
 }
 function formCargar(){
   const filas=M.filas.filter(cg.tipo==='ingreso'?esCobro:esPago);
