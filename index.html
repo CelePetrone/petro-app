@@ -174,6 +174,14 @@ table.t{width:100%;border-collapse:collapse;font-size:.84rem}
 .fac .acc{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:10px}
 .fac .acc small{color:var(--muted);font-size:.78rem}
 .fac .tot span:last-child{white-space:nowrap}
+.banco{display:grid;gap:10px;border-left:4px solid var(--accent)}
+.banco.sin{border-left-color:var(--warn)}
+.banco .big{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.banco .big b{font-size:1.7rem;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent-dark)}
+.banco .mov{display:flex;gap:18px;flex-wrap:wrap;font-size:.86rem;font-variant-numeric:tabular-nums}
+.banco .mov .ent{color:var(--ok)} .banco .mov .sal{color:var(--bad)}
+.banco form{display:grid;gap:10px;padding-top:10px;border-top:1px solid var(--line-2)}
+.banco .acc{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
 
 /* para revisar */
@@ -474,7 +482,7 @@ async function leerSheet(){
   d.unidades.forEach((r,i)=>{ if(i>=3 && isNum(r[8])) r[8]=new Date(Date.UTC(1899,11,30)+r[8]*864e5).toISOString(); });
   // registro de cambios (para ver de dónde salió cada reparto); si no existe todavía, no pasa nada
   try{ const r=await gfetch(SHEETS+CFG.sheetId+'/values/'+encodeURIComponent(`'${REGISTRO}'!A2:G3000`)); d.registro=r.values||[]; }catch(e){ if(e.vencido) throw e; d.registro=[]; }
-  for(const [k,h] of [['otros',OTROS],['tarjeta',TARJETA]]){
+  for(const [k,h] of [['otros',OTROS],['tarjeta',TARJETA],['saldo',SALDO]]){
     try{ const r=await gfetch(SHEETS+CFG.sheetId+'/values/'+encodeURIComponent(`'${h}'!A2:K2000`)+'?valueRenderOption=UNFORMATTED_VALUE'); d[k]=r.values||[]; }catch(e){ if(e.vencido) throw e; d[k]=[]; }
   }
   return d;
@@ -508,10 +516,11 @@ async function anotarSheet(items, email){
   if(borrar.length) await gfetch(SHEETS+CFG.sheetId+'/values:batchClear',{method:'POST',body:JSON.stringify({ranges:borrar})});
   await registrar(reg);
 }
-const OTROS = 'Otros movimientos', TARJETA = 'Deudas internas';
+const OTROS = 'Otros movimientos', TARJETA = 'Deudas internas', SALDO = 'Saldo banco';
 const ENCAB = {
   [OTROS]: ['Fecha','Mes','Tipo','Qué es','Monto','Cargó'],
   [TARJETA]: ['Fecha','Quién','Tipo','Qué','Monto total','Cuotas','Año primera cuota','Mes primera cuota','Cuotas descontadas','Cargó','Le prestó'],
+  [SALDO]: ['Fecha','Saldo en el banco','Entradas anotadas hasta ese momento','Salidas anotadas hasta ese momento','Lo que decía la app','Cargó','Nota'],
 };
 // agrega filas al final de una hoja; si la hoja no existe, la crea con su encabezado
 async function agregarFilas(hoja, filas){
@@ -588,12 +597,20 @@ async function anotarDolares(x, email){
   await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data:[{range:`'Fondo de ahorro'!H${fila}:I${fila}`,values:[[pesos,tcN]]}]})});
   await registrar([[new Date().toLocaleString('es-AR'), email||'sin mail', 'Fondo · pasado a dólares', MESES[x.mes-1], hA===''||hA==null?'(vacío)':hA, pesos, `USD ${Math.round(x.pesos/x.tc)} a $${x.tc}`]]);
 }
+// Saldo del banco: se guarda el saldo real junto con lo anotado hasta ese momento; después la app suma lo que se anote
+async function anotarSaldo(x, email){
+  if(!isNum(x.saldo)) throw new Error('Escribí el saldo. Ejemplo: 1.250.000');
+  const hoy=new Date().toLocaleString('es-AR');
+  await agregarFilas(SALDO,[[hoy, x.saldo, x.ent, x.sal, isNum(x.antes)?x.antes:'', email||'', "'"+String(x.nota||'').slice(0,80)]]);
+  await registrar([[hoy, email||'sin mail', 'Saldo del banco', '', isNum(x.antes)?x.antes:'(vacío)', x.saldo, x.nota||'']]);
+}
 async function api(cuerpo){
   if(!tokenOk()) throw Object.assign(new Error('Hace falta entrar con Google.'),{vencido:true});
   const email = await quienSoy();
   if(cuerpo.accion==='anotar' && cuerpo.items.length) await anotarSheet(cuerpo.items, email);
   if(cuerpo.dolares) await anotarDolares(cuerpo.dolares, email);
   if(cuerpo.otro) await anotarOtro(cuerpo.otro, email);
+  if(cuerpo.saldo) await anotarSaldo(cuerpo.saldo, email);
   if(cuerpo.tarjeta) await anotarTarjeta(cuerpo.tarjeta, email);
   if(cuerpo.factura){ const x=cuerpo.factura;
     await registrar([[new Date().toLocaleString('es-AR'), email||'sin mail', x.hecha?FACTURA:FACTURA+' (desmarcada)', MESES[x.mes-1], '(vacío)', x.hecha?x.total:'(vacío)', x.detalle||'']]); }
@@ -661,9 +678,11 @@ function parsear(d){
   const fondoMensual = F[4]&&isNum(F[4][4])?F[4][4]:null;
   const fondoPesos = F[4]&&isNum(F[4][8])?F[4][8]:null, fondoUSD = F[5]&&isNum(F[5][8])?F[5][8]:null;
   const usdMes = [...Array(12)].map((_,k)=>{ const r=F[13+k]||[]; return isNum(r[9])?r[9]:null; });
+  const fechaTxt = v => isNum(v) ? new Date(Date.UTC(1899,11,30)+v*864e5).toLocaleDateString('es-AR',{timeZone:'UTC'}) : String(v||'').split(',')[0];
+  const saldos = (d.saldo||[]).filter(r=>isNum(r[1])&&isNum(r[2])&&isNum(r[3])).map(r=>({fecha:fechaTxt(r[0]),saldo:r[1],ent:r[2],sal:r[3],antes:isNum(r[4])?r[4]:null,quien:String(r[5]||''),nota:String(r[6]||'').replace(/^'/,'')}));
   const registro = (d.registro||[]).map(r=>({fecha:r[0],quien:r[1],concepto:r[2],mes:r[3],antes:r[4],ahora:r[5],detalle:r[6]||''}));
   const mesReunion = isNum(C[1][5])?C[1][5]:(new Date().getMonth()+1);
-  return {filas,secciones,ingresos,gastos,cobrado,pagado,reparto,fondo,unidades,aysaReserva,aysaMica,cobLocal,fondoMensual,fondoPesos,fondoUSD,usdMes,registro,otros,tarjeta,mesReunion,alquilerLocal,alqLocalMes,
+  return {filas,secciones,ingresos,gastos,cobrado,pagado,reparto,fondo,unidades,aysaReserva,aysaMica,cobLocal,fondoMensual,fondoPesos,fondoUSD,usdMes,registro,otros,tarjeta,saldos,mesReunion,alquilerLocal,alqLocalMes,
     anio:isNum(C[1][2])?C[1][2]:new Date().getFullYear(), leido:d.leido, demo:!!d.demo};
 }
 function grupoGasto(sec,c){
@@ -839,6 +858,50 @@ function conectarFactura(m){
   $('fac-cop').onclick=async()=>{ try{ await navigator.clipboard.writeText(facturaTexto(F)); toast('Detalle copiado'); }catch(e){ toast('No se pudo copiar',true); } };
 }
 
+// ---------- Saldo del banco ----------
+// Todo lo anotado en el año que mueve la cuenta del negocio. Lo de "Fuera de la cuenta" y los préstamos entre hermanas no cuentan.
+function movBanco(){
+  const tot=t=>sum(M.filas.filter(f=>f.tipo===t).map(f=>sum(f.valores)));
+  const otros=t=>sum(M.otros.filter(o=>o.tipo===t).map(o=>o.monto));
+  const deudas=t=>sum(M.tarjeta.filter(x=>x.tipo===t).map(x=>x.monto));
+  return {
+    ent: tot('ingreso')+tot('deposito')+otros('ingreso')+deudas('alnegocio'),
+    sal: tot('gasto')+tot('reparto')+tot('fondo')+otros('pago')+deudas('prestamo'),
+  };
+}
+let saldoForm=false;
+function saldoBanco(){
+  const b=M.saldos[M.saldos.length-1]; if(!b) return null;
+  const mv=movBanco(), ent=mv.ent-b.ent, sal=mv.sal-b.sal;
+  return {base:b, ent, sal, saldo:b.saldo+ent-sal, mv};
+}
+function saldoHTML(){
+  const S=saldoBanco();
+  const form=(S&&!saldoForm)?'':`<form id="sb-f">
+      <div class="row2"><div class="field"><label for="sb-monto">${S?'Saldo real del banco hoy':'¿Cuánto hay hoy en el banco?'}</label><input id="sb-monto" class="monto" type="text" inputmode="decimal" autocomplete="off" placeholder="${S?nro(S.saldo):'Ej: 1.250.000'}"></div>
+      <div class="field"><label for="sb-nota">Nota <span style="text-transform:none;font-weight:400">(opcional)</span></label><input id="sb-nota" type="text" maxlength="80" autocomplete="off" placeholder="${S?'Ej: faltaba anotar la comisión del banco':'Ej: saldo inicial'}"></div></div>
+      <small class="muted">Desde acá la app suma lo que se cobra y resta lo que se paga, se reparte o va al fondo.</small>
+      <div class="acc"><button class="btn primary" type="submit">Guardar</button>${S?'<button class="btn" type="button" id="sb-cancel">Cancelar</button>':''}</div></form>`;
+  if(!S) return `<section><div class="sec-head"><h2>Saldo en el banco</h2><span class="pill s2">Falta el saldo de hoy</span></div>
+    <div class="card banco sin" style="max-width:560px"><span>Anotá cuánto hay hoy en la cuenta del negocio y a partir de ahí se va actualizando solo.</span>${form}</div></section>`;
+  const b=S.base, corr=b.antes!=null?` (la app decía ${fmt(b.antes)})`:'';
+  return `<section><div class="sec-head"><h2>Saldo en el banco</h2></div>
+    <div class="card banco" style="max-width:560px">
+      <div class="big"><b class="${S.saldo<0?'neg':''}">${fmt(S.saldo)}</b><small class="muted">Calculado con lo anotado</small></div>
+      <div class="mov"><span class="ent">Entró ${fmt(S.ent)}</span><span class="sal">Salió ${fmt(S.sal)}</span><span class="muted">desde el ${esc(b.fecha)}</span></div>
+      <small class="muted">${b.antes!=null?'Corregido':'Saldo inicial'} el ${esc(b.fecha)}${b.quien?' por '+esc(b.quien.split('@')[0]):''}: ${fmt(b.saldo)}${corr}${b.nota&&b.nota!=='Saldo inicial'?' · '+esc(b.nota):''}</small>
+      ${saldoForm?form:'<div class="acc"><button class="btn" type="button" id="sb-edit">No coincide con el banco · Corregir</button></div>'}
+    </div></section>`;
+}
+function conectarSaldo(){
+  if($('sb-edit')) $('sb-edit').onclick=()=>{ saldoForm=true; render(); setTimeout(()=>$('sb-monto')&&$('sb-monto').focus(),50); };
+  if($('sb-cancel')) $('sb-cancel').onclick=()=>{ saldoForm=false; render(); };
+  if($('sb-f')) $('sb-f').onsubmit=async e=>{ e.preventDefault(); if(ocupado) return;
+    const v=parseMonto($('sb-monto').value); if(v==null||isNaN(v)){ toast('Escribí el saldo. Ejemplo: 1.250.000',true); $('sb-monto').focus(); return; }
+    const S=saldoBanco(), mv=movBanco();
+    if(await anotar([], S?'Saldo corregido':'Saldo del banco anotado', null, {saldo:{saldo:v, ent:mv.ent, sal:mv.sal, antes:S?Math.round(S.saldo):null, nota:$('sb-nota').value.trim()||(S?'':'Saldo inicial')}})){ saldoForm=false; render(); } };
+}
+
 // Versión B: los pendientes son una tabla y el monto se escribe ahí mismo
 function vCargarB(){
   const m=mesSel, n=numeros(m), todo=pendientes(m), pend=todo.filter(p=>p.mes===m), viejos=todo.filter(p=>p.mes!==m);
@@ -864,6 +927,7 @@ function vCargarB(){
     ${stat('Ganancia',n.g,'Le toca a cada una '+fmt(n.g/3),'hi')}
     ${stat('Pendientes de '+MESES[m-1],String(pend.length+fac),viejos.length?`(${viejos.length} de otros meses)`:'',pend.length+fac?'warn':viejos.length?'bad':'ok')}
   </div>
+  ${saldoHTML()}
   ${facturaHTML(m)}
   ${tabla('Para cobrar',pend.filter(p=>esCobro(p.f)),viejos.filter(p=>esCobro(p.f)))}
   ${tabla('Para pagar',pend.filter(p=>esPago(p.f)),viejos.filter(p=>esPago(p.f)))}
@@ -881,7 +945,7 @@ function vCargarB(){
   $('app').querySelectorAll('.viejos button').forEach(b=>b.onclick=()=>{
     cg={tipo:b.dataset.tipo,fila:+b.dataset.fila,mes:+b.dataset.mes}; formCargar();
     $('f-cg').scrollIntoView({behavior:'smooth',block:'center'}); setTimeout(()=>$('cg-monto').focus(),300); });
-  formCargar(); conectarRevisar(); conectarFactura(m);
+  formCargar(); conectarRevisar(); conectarFactura(m); conectarSaldo();
 }
 function formCargar(){
   const filas=M.filas.filter(cg.tipo==='ingreso'?esCobro:esPago);
