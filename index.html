@@ -859,13 +859,13 @@ function conectarFactura(m){
 }
 
 // ---------- Saldo del banco ----------
-// Todo lo anotado en el año que mueve la cuenta del negocio. Lo de "Fuera de la cuenta" y los préstamos entre hermanas no cuentan.
+// Todo lo anotado en el año que mueve la cuenta del negocio. Lo de "Fuera de la cuenta", los depósitos de los inquilinos y los préstamos entre hermanas no cuentan.
 function movBanco(){
   const tot=t=>sum(M.filas.filter(f=>f.tipo===t).map(f=>sum(f.valores)));
   const otros=t=>sum(M.otros.filter(o=>o.tipo===t).map(o=>o.monto));
   const deudas=t=>sum(M.tarjeta.filter(x=>x.tipo===t).map(x=>x.monto));
   return {
-    ent: tot('ingreso')+tot('deposito')+otros('ingreso')+deudas('alnegocio'),
+    ent: tot('ingreso')+otros('ingreso')+deudas('alnegocio'),
     sal: tot('gasto')+tot('reparto')+tot('fondo')+otros('pago')+deudas('prestamo'),
   };
 }
