@@ -167,6 +167,13 @@ table.t{width:100%;border-collapse:collapse;font-size:.84rem}
 .aumento .ic{grid-row:1/3;width:34px;height:34px;border-radius:50%;background:var(--bad);color:var(--surface);display:grid;place-items:center;font-weight:800;font-size:1.1rem}
 .aumento b{color:var(--bad);font-size:1.02rem}
 .aumento small{color:inherit;opacity:.85;font-size:.84rem}
+.aumento{position:relative;padding-right:52px}
+.aumento .x{position:absolute;top:8px;right:10px;width:32px;height:32px;border:0;border-radius:50%;background:transparent;color:var(--bad);font-size:1.5rem;line-height:1;cursor:pointer}
+.aumento .x:hover{background:var(--bad);color:var(--surface)}
+.aumento .nuevo{grid-column:2;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.aumento .nuevo label{font-size:.8rem;font-weight:600;color:var(--bad)}
+.aumento .nuevo input{width:160px;padding:8px 10px;border-radius:10px;border:1px solid var(--bad);background:var(--surface);color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
+.aumento .nuevo .btn{padding:8px 14px}
 /* factura a Santa Elena */
 .fac{display:grid;gap:0;border-left:4px solid var(--warn)}
 .fac.s1{border-left-color:var(--ok)}
@@ -448,8 +455,8 @@ const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const SCOPE_SHEETS = 'https://www.googleapis.com/auth/spreadsheets';
 const SCOPES = SCOPE_SHEETS + ' openid email';
 const CONTROL = "'Control 2026'";
-const RANGOS = { control: CONTROL+'!A1:AK60', unidades: "'Unidades'!A1:M12", aysa: "'AySA'!A1:N47", fondo: "'Fondo de ahorro'!A1:K30" };
-const TAMANO = { control:[60,37], unidades:[12,13], aysa:[47,14], fondo:[30,11] };
+const RANGOS = { control: CONTROL+'!A1:AK60', unidades: "'Unidades'!A1:O12", aysa: "'AySA'!A1:N47", fondo: "'Fondo de ahorro'!A1:K30" };
+const TAMANO = { control:[60,37], unidades:[12,15], aysa:[47,14], fondo:[30,11] };
 const REGISTRO = 'Registro app';
 const SIN_ACCESO = 'Tu cuenta de Google no tiene acceso al Sheet de PETRO. Pedile a Cele que te lo comparta como editora.';
 let token = store.get('token',null), tokenClient = null, esperando = [];
@@ -614,6 +621,37 @@ async function anotarSaldo(x, email){
   await agregarFilas(SALDO,[[hoy, x.saldo, x.ent, x.sal, isNum(x.antes)?x.antes:'', email||'', "'"+String(x.nota||'').slice(0,80)]]);
   await registrar([[hoy, email||'sin mail', 'Saldo del banco', '', isNum(x.antes)?x.antes:'(vacío)', x.saldo, x.nota||'']]);
 }
+// Alquiler nuevo: se anota en la columna O de Unidades ("Alquiler nuevo") y, cuando llega la fecha del aumento,
+// la app lo pasa sola a "Alquiler actual" con "Desde" = fecha del aumento (así "Próximo ajuste" se recalcula)
+const UNI = "'Unidades'";
+// la fecha llega como medianoche UTC; se usa el mismo día en hora local (si no, en Argentina da el día anterior)
+const fechaLocal = x => { const p=new Date(x); return new Date(p.getUTCFullYear(),p.getUTCMonth(),p.getUTCDate()); };
+async function encabezadoNuevo(){
+  const j=await gfetch(SHEETS+CFG.sheetId+'/values/'+encodeURIComponent(UNI+'!O3'));
+  if(!((j.values||[[]])[0]||[])[0]) await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data:[{range:UNI+'!O3',values:[['Alquiler nuevo']]}]})});
+}
+async function anotarAlquilerNuevo(x, email){
+  if(!isNum(x.monto)||x.monto<=0) throw new Error('Escribí un monto válido.');
+  const j=await gfetch(SHEETS+CFG.sheetId+'/values/'+encodeURIComponent(`${UNI}!B${x.fila}:E${x.fila}`)+'?valueRenderOption=UNFORMATTED_VALUE');
+  const r=(j.values||[[]])[0]||[];
+  if(String(r[0]).trim()!==String(x.unidad).trim()) throw new Error('La hoja Unidades cambió. Tocá "Traer lo último" y probá de nuevo.');
+  await encabezadoNuevo();
+  await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data:[{range:`${UNI}!O${x.fila}`,values:[[x.monto]]}]})});
+  await registrar([[new Date().toLocaleString('es-AR'), email||'sin mail', 'Alquiler nuevo · '+x.unidad, x.desde, isNum(r[3])?r[3]:'(vacío)', x.monto, 'Se aplica solo el '+x.desde]]);
+}
+async function aplicarAumentos(d, email){
+  const hoy=new Date(); let hubo=false;
+  for(let i=3;i<d.unidades.length;i++){ const r=d.unidades[i];
+    if(!isNum(r[14])||r[14]<=0||!r[8]) continue;
+    const prox=fechaLocal(r[8]); if(hoy<prox) continue;
+    const iso=new Date(r[8]).toISOString().slice(0,10), fila=i+1;
+    await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data:[{range:`${UNI}!E${fila}:F${fila}`,values:[[r[14],iso]]}]})});
+    await gfetch(SHEETS+CFG.sheetId+'/values:batchClear',{method:'POST',body:JSON.stringify({ranges:[`${UNI}!O${fila}`]})});
+    await registrar([[new Date().toLocaleString('es-AR'), email||'sin mail', 'Aumento aplicado · '+r[1], MESES[prox.getMonth()], isNum(r[4])?r[4]:'(vacío)', r[14], 'Alquiler actual desde '+iso]]);
+    hubo=true;
+  }
+  return hubo;
+}
 async function api(cuerpo){
   if(!tokenOk()) throw Object.assign(new Error('Hace falta entrar con Google.'),{vencido:true});
   const email = await quienSoy();
@@ -624,7 +662,10 @@ async function api(cuerpo){
   if(cuerpo.tarjeta) await anotarTarjeta(cuerpo.tarjeta, email);
   if(cuerpo.factura){ const x=cuerpo.factura;
     await registrar([[new Date().toLocaleString('es-AR'), email||'sin mail', x.hecha?FACTURA:FACTURA+' (desmarcada)', MESES[x.mes-1], '(vacío)', x.hecha?x.total:'(vacío)', x.detalle||'']]); }
-  return {ok:true, quien:email, datos: await leerSheet()};
+  if(cuerpo.alquilerNuevo) await anotarAlquilerNuevo(cuerpo.alquilerNuevo, email);
+  let datos = await leerSheet();
+  if(await aplicarAumentos(datos, email)) datos = await leerSheet();
+  return {ok:true, quien:email, datos};
 }
 async function cargar(){
   setBusy(true);
@@ -677,7 +718,7 @@ function parsear(d){
   const filaLocal=U.find((r,i)=>i>=3&&String(r[1]).trim().toLowerCase()==='local');
   const alquilerLocal=filaLocal&&isNum(filaLocal[4])?filaLocal[4]:null;
   for(let i=3;i<U.length;i++){ const r=U[i]; if(r[3]!=='Sí'||!r[8]) continue;
-    unidades.push({unidad:r[1],quien:r[2],alquiler:r[4],indice:`${r[6]} cada ${r[7]} meses`,proximo:new Date(r[8])}); }
+    unidades.push({fila:i+1,unidad:r[1],quien:r[2],alquiler:r[4],nuevo:isNum(r[14])&&r[14]>0?r[14]:null,indice:`${r[6]} cada ${r[7]} meses`,proximo:fechaLocal(r[8])}); }
   // AySA
   const A=d.aysa||[];
   const aysaReserva = A[7]&&isNum(A[7][12])?A[7][12]:null;
@@ -831,7 +872,9 @@ function vCargar(){
 const FACTURA = 'Factura Santa Elena';
 function factura(m){
   const i=m-1, aysa=M.gastos.find(f=>f.grupo==='AySA'), abl=M.filas.find(f=>/^abl/i.test(f.concepto)&&/local/i.test(f.concepto));
-  const alq = isNum(M.alqLocalMes[i])?M.alqLocalMes[i]:M.alquilerLocal;
+  const uL=M.unidades.find(u=>String(u.unidad).trim().toLowerCase()==='local');
+  const conNuevo = uL&&uL.nuevo&&idxMes(M.anio,m)>=idxMes(uL.proximo.getFullYear(),uL.proximo.getMonth()+1);
+  const alq = conNuevo?uL.nuevo:isNum(M.alqLocalMes[i])?M.alqLocalMes[i]:M.alquilerLocal;
   const fa = aysa&&i>0&&isNum(aysa.valores[i-1])?aysa.valores[i-1]:null;
   const ua = abl?ultimo(abl,m):null;
   const lineas=[
@@ -971,6 +1014,10 @@ function vCargarB(){
     cg={tipo:b.dataset.tipo,fila:+b.dataset.fila,mes:+b.dataset.mes}; formCargar();
     $('f-cg').scrollIntoView({behavior:'smooth',block:'center'}); setTimeout(()=>$('cg-monto').focus(),300); });
   formCargar(); conectarRevisar(); conectarFactura(m); conectarSaldo();
+  $('app').querySelectorAll('.aumento .x').forEach(b=>b.onclick=()=>{ const c=store.get('avisos-cerrados',[]); c.push(b.dataset.aviso); store.set('avisos-cerrados',c); b.closest('.aumento').remove(); });
+  $('app').querySelectorAll('.aumento form.nuevo').forEach(F=>F.onsubmit=e=>{ e.preventDefault(); if(ocupado) return;
+    const v=parseMonto(F.querySelector('input').value); if(v==null||isNaN(v)||v<=0){ toast('Escribí el monto nuevo. Ejemplo: 1.950.000',true); return; }
+    anotar([], `${F.dataset.unidad}: alquiler nuevo ${fmt(v)} desde el ${F.dataset.desde}`, null, {alquilerNuevo:{fila:+F.dataset.fila,unidad:F.dataset.unidad,monto:v,desde:F.dataset.desde}}); });
 }
 function formCargar(){
   const filas=M.filas.filter(cg.tipo==='ingreso'?esCobro:esPago);
@@ -1314,14 +1361,20 @@ function vRepartos(){
 }
 
 // ---------- Tablero ----------
-// Aviso bien visible arriba de todo cuando faltan 15 días o menos para un aumento (o ya venció)
+// Aviso bien visible arriba de todo desde el mes anterior al aumento (o si ya venció); se cierra con la X
+const claveAviso = u => 'aviso-'+u.unidad+'-'+u.proximo.getFullYear()+'-'+(u.proximo.getMonth()+1);
 function avisosAumento(){
   const hoy=new Date(); hoy.setHours(0,0,0,0);
-  return M.unidades.map(u=>({u,dias:Math.round((u.proximo-hoy)/864e5)})).filter(x=>x.dias<=15).map(({u,dias})=>{
+  const cerrados=store.get('avisos-cerrados',[]);
+  return M.unidades.map(u=>({u,dias:Math.round((u.proximo-hoy)/864e5),desde:new Date(u.proximo.getFullYear(),u.proximo.getMonth()-1,1)}))
+    .filter(x=>hoy>=x.desde && !cerrados.includes(claveAviso(x.u))).map(({u,dias})=>{
     const cuando=`${u.proximo.getDate()} de ${MESES[u.proximo.getMonth()]} ${u.proximo.getFullYear()}`;
     const falta=dias<0?`venció el ${cuando}`:dias===0?'es hoy':`desde el ${cuando}, en ${dias} día${dias===1?'':'s'}`;
-    return `<div class="aumento" role="alert"><span class="ic">!</span><b>Aumento de alquiler: ${esc(u.unidad)} · ${esc(u.quien)} ${falta}</b>
-      <small>Hoy paga ${isNum(u.alquiler)?fmt(u.alquiler):'—'} · ${esc(u.indice)}. Cuando esté el monto nuevo, cambialo en la hoja Unidades ("Alquiler actual" y "Desde").</small></div>`; }).join('');
+    return `<div class="aumento" role="alert"><button type="button" class="x" data-aviso="${esc(claveAviso(u))}" aria-label="Cerrar aviso">×</button><span class="ic">!</span><b>Aumento de alquiler: ${esc(u.unidad)} · ${esc(u.quien)} ${falta}</b>
+      <small>Hoy paga ${isNum(u.alquiler)?fmt(u.alquiler):'—'} · ${esc(u.indice)}${u.nuevo?` · <span class="ok-t">Nuevo anotado: ${fmt(u.nuevo)}</span>`:''}</small>
+      <form class="nuevo" data-fila="${u.fila}" data-unidad="${esc(u.unidad)}" data-desde="${esc(cuando)}"><label for="nv-${u.fila}">Alquiler nuevo</label>
+        <input id="nv-${u.fila}" type="text" inputmode="decimal" autocomplete="off" placeholder="${u.nuevo?nro(u.nuevo):'Ej: '+nro(isNum(u.alquiler)?u.alquiler:0)}">
+        <button class="btn primary" type="submit">${u.nuevo?'Cambiar':'Guardar'}</button></form></div>`; }).join('');
 }
 function ajustesHTML(){
   const hoy=new Date(); hoy.setHours(0,0,0,0);
