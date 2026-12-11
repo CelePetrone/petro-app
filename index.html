@@ -545,7 +545,7 @@ const ENCAB = {
   [OTROS]: ['Fecha','Mes','Tipo','Qué es','Monto','Cargó'],
   [TARJETA]: ['Fecha','Quién','Tipo','Qué','Monto total','Cuotas','Año primera cuota','Mes primera cuota','Cuotas descontadas','Cargó','Le prestó'],
   [SALDO]: ['Fecha','Saldo en el banco','Entradas anotadas hasta ese momento','Salidas anotadas hasta ese momento','Lo que decía la app','Cargó','Nota'],
-  [CONTRATOS]: ['Unidad','Inquilino','Inicio','Duración (meses)','Vence','Link al contrato','Notas','Actualizado','Cargó'],
+  [CONTRATOS]: ['Unidad','Inquilino','Inicio','Duración (meses)','Vence','Aumenta cada (meses)','Índice','Link al contrato','Notas','Actualizado','Cargó'],
 };
 // agrega filas al final de una hoja; si la hoja no existe, la crea con su encabezado
 async function agregarFilas(hoja, filas){
@@ -629,7 +629,7 @@ async function anotarSaldo(x, email){
   await agregarFilas(SALDO,[[hoy, x.saldo, x.ent, x.sal, isNum(x.antes)?x.antes:'', email||'', "'"+String(x.nota||'').slice(0,80)]]);
   await registrar([[hoy, email||'sin mail', 'Saldo del banco', '', isNum(x.antes)?x.antes:'(vacío)', x.saldo, x.nota||'']]);
 }
-// Contratos: una fila por unidad en la hoja "Contratos"; el índice y cada cuánto ajusta van en "Unidades" (de ahí sale el próximo ajuste)
+// Contratos: una fila por unidad en la hoja "Contratos" (no toca la hoja Unidades)
 async function anotarContrato(x, email){
   if(x.link && !/^https:\/\//i.test(x.link)) throw new Error('El link tiene que empezar con https:// (copialo desde Drive con "Copiar vínculo").');
   if(x.inicio && !/^\d{4}-\d{2}-\d{2}$/.test(x.inicio)) throw new Error('Revisá la fecha de inicio.');
@@ -637,20 +637,11 @@ async function anotarContrato(x, email){
   if(x.cada!=null && !(x.cada>=1&&x.cada<=24)) throw new Error('Revisá cada cuántos meses aumenta.');
   const hoy=new Date().toLocaleString('es-AR'), txt=v=>v?"'"+String(v).slice(0,300):'';
   const vence=venceDe(x.inicio,x.meses), isoV=vence?vence.toISOString().slice(0,10):'';
-  const fila=[txt(x.unidad), txt(x.inquilino), x.inicio||'', x.meses||'', isoV, txt(x.link), txt(x.notas), hoy, email||''];
+  const fila=[txt(x.unidad), txt(x.inquilino), x.inicio||'', x.meses||'', isoV, x.cada||'', txt(x.indice), txt(x.link), txt(x.notas), hoy, email||''];
   let filas=[]; try{ const r=await gfetch(SHEETS+CFG.sheetId+'/values/'+encodeURIComponent(`'${CONTRATOS}'!A2:A60`)); filas=r.values||[]; }catch(e){ if(e.vencido) throw e; }
   const k=filas.findIndex(r=>String(r[0]||'').replace(/^'/,'').trim().toLowerCase()===String(x.unidad).trim().toLowerCase());
-  if(k>=0) await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data:[{range:`'${CONTRATOS}'!A${k+2}:I${k+2}`,values:[fila]}]})});
+  if(k>=0) await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data:[{range:`'${CONTRATOS}'!A${k+2}:K${k+2}`,values:[fila]}]})});
   else await agregarFilas(CONTRATOS,[fila]);
-  // en Unidades: índice (G), cada cuántos meses (H) y fin de contrato (K), solo si es la misma unidad
-  const u=await gfetch(SHEETS+CFG.sheetId+'/values/'+encodeURIComponent("'Unidades'!B4:K12")+'?valueRenderOption=UNFORMATTED_VALUE');
-  const j=(u.values||[]).findIndex(r=>String(r[0]||'').trim()===String(x.unidad).trim());
-  if(j>=0){ const r=u.values[j], data=[];
-    if(x.indice!=null && String(r[5]||'')!==x.indice) data.push({range:`'Unidades'!G${j+4}`,values:[[x.indice?"'"+x.indice:'']]});
-    if(x.cada!=null && r[6]!==x.cada) data.push({range:`'Unidades'!H${j+4}`,values:[[x.cada]]});
-    if(isoV) data.push({range:`'Unidades'!K${j+4}`,values:[[isoV]]});
-    if(data.length) await gfetch(SHEETS+CFG.sheetId+'/values:batchUpdate',{method:'POST',body:JSON.stringify({valueInputOption:'USER_ENTERED',data})});
-  }
   const resumen=[x.inquilino, x.inicio?'desde '+x.inicio.split('-').reverse().join('/'):'', x.meses?x.meses+' meses':'', x.cada?'aumenta cada '+x.cada+' meses'+(x.indice?' ('+x.indice+')':''):'', x.link?'con link':''].filter(Boolean).join(', ');
   await registrar([[hoy, email||'sin mail', 'Contrato · '+x.unidad, '', x.antes||'(vacío)', "'"+resumen, '']]);
 }
@@ -722,12 +713,12 @@ function parsear(d){
   // contratos: todas las unidades de la hoja Unidades + lo guardado en la hoja Contratos
   const serial = v => isNum(v) ? new Date(Date.UTC(1899,11,30)+v*864e5) : null;
   const isoDe = v => { const d=serial(v); if(d) return d.toISOString().slice(0,10); const t=String(v||'').replace(/^'/,'').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(t)?t:''; };
-  const guardados={}; (d.contratos||[]).forEach(r=>{ const u=String(r[0]||'').replace(/^'/,'').trim(); if(u) guardados[u.toLowerCase()]={inquilino:String(r[1]||'').replace(/^'/,''),inicio:isoDe(r[2]),meses:isNum(r[3])?r[3]:null,link:String(r[5]||'').replace(/^'/,'').trim(),notas:String(r[6]||'').replace(/^'/,''),cuando:String(r[7]||'').split(',')[0],cargo:String(r[8]||'')}; });
+  const guardados={}; (d.contratos||[]).forEach(r=>{ const u=String(r[0]||'').replace(/^'/,'').trim(); if(u) guardados[u.toLowerCase()]={inquilino:String(r[1]||'').replace(/^'/,''),inicio:isoDe(r[2]),meses:isNum(r[3])?r[3]:null,cada:isNum(r[5])?r[5]:null,indice:String(r[6]||'').replace(/^'/,'').trim(),link:String(r[7]||'').replace(/^'/,'').trim(),notas:String(r[8]||'').replace(/^'/,''),cuando:String(r[9]||'').split(',')[0],cargo:String(r[10]||'')}; });
   const contratos=[];
   for(let i=3;i<U.length;i++){ const r=U[i], u=String(r[1]||'').trim(); if(!u||/^total/i.test(u)||u.length>40) continue;
     const g=guardados[u.toLowerCase()]||null, sug=g?null:(SUGERIDOS[u]||null);
     contratos.push({inquilino:'',inicio:'',meses:null,link:'',notas:'', ...(g||sug||{}), unidad:u, quien:String(r[2]||''), negocio:r[3]==='Sí', alquiler:isNum(r[4])?r[4]:null,
-      indice:String(r[6]||'').trim()||(sug&&sug.indice)||'', cada:isNum(r[7])?r[7]:(sug&&sug.cada)||null,
+      indice:(g&&g.indice)||String(r[6]||'').trim()||(sug&&sug.indice)||'', cada:(g&&g.cada)||(isNum(r[7])?r[7]:null)||(sug&&sug.cada)||null, cadaU:isNum(r[7])?r[7]:null,
       proximo:r[8]?new Date(r[8]):null, finU:r[10], guardado:g, sugerido:sug}); }
   // AySA
   const A=d.aysa||[];
@@ -1376,7 +1367,7 @@ const fechaCorta = d => d.toLocaleDateString('es-AR',{timeZone:'UTC'});
 const durTxt = n => n%12===0 ? (n/12===1?'1 año':n/12+' años') : n+' meses';
 function faltaTxt(dias){ if(dias<0) return 'venció hace '+(dias>-60?(-dias)+' días':Math.round(-dias/30.4)+' meses'); if(dias<60) return 'faltan '+dias+' días'; const m=Math.round(dias/30.4); return 'faltan '+m+' meses'; }
 function proximoAumento(c){
-  const hoy=new Date(); if(c.proximo&&!isNaN(c.proximo)) return c.proximo;
+  const hoy=new Date(); if(c.proximo&&!isNaN(c.proximo)&&c.cada===c.cadaU) return c.proximo;
   if(!c.inicio||!c.cada) return null; const [a,m]=c.inicio.split('-').map(Number);
   for(let k=1;k<200;k++){ const d=new Date(Date.UTC(a,m-1+k*c.cada,1)); if(d>=hoy) return d; } return null;
 }
