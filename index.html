@@ -924,7 +924,7 @@ function vCargarB(){
       <div class="fila"><span>Pendiente de ${MESES[m-1]} (${items.length})</span><b id="tp-mes">${fmt(a)}</b></div>
       ${vj.length?`<div class="fila"><span>De otros meses (${vj.length})</span><b>${fmt(b)}</b></div>`:''}
       <div class="fila gran"><span>Total a dejar en la cuenta</span><b id="tp-tot">${fmt(t)}</b></div>
-      ${S?`<div class="fila"><span class="muted">Con el saldo de hoy (${fmt(S.saldo)}) quedaría para repartir</span><b id="tp-rep" class="${S.saldo-t<0?'neg':''}" data-saldo="${S.saldo}">${fmt(S.saldo-t)}</b></div>`:''}
+      ${S?`<div class="fila"><span class="muted">Con el saldo de hoy (<span style="white-space:nowrap">${fmt(S.saldo)}</span>) quedaría para repartir</span><b id="tp-rep" class="${S.saldo-t<0?'neg':''}" data-saldo="${S.saldo}">${fmt(S.saldo-t)}</b></div>`:''}
       <small class="muted">Calculado con el último monto pagado de cada cosa${sin.length?` · No suman porque no tienen monto anterior: ${sin.join(', ')}`:''}. Si escribís un monto arriba, se actualiza.</small>
     </div>`; };
   const tabla=(titulo,items,vj)=>`<section><div class="sec-head"><h2>${titulo}</h2><span class="pill ${items.length?'s2':vj.length?'s3':'s1'}">${items.length?items.length+' de '+MESES[m-1]:'Al día en '+MESES[m-1]}</span></div>
