@@ -766,7 +766,7 @@ function revisar(m){
   if(atr.length) out.push({n:3,t:`${atr.length} ${atr.length===1?'cosa atrasada':'cosas atrasadas'} de meses anteriores`,d:[...new Set(atr.map(p=>p.f.concepto))].slice(0,4).join(', '),ir:'cargar'});
   for(let k=0;k<m;k++){ const n=numeros(k+1);
     if(n.totalRep+n.fondo>n.g+1 && n.totalRep) masRep.push({k,dif:n.totalRep+n.fondo-n.g});
-    const dk=descuentos(k+1), ck=creditos(k+1); const vs=['Mica','Anto','Cele'].map(h=>M.reparto[h]&&isNum(M.reparto[h].valores[k])?M.reparto[h].valores[k]+totalDesc(dk[h])-totalDesc(ck[h]):null).filter(isNum);
+    const dk=descuentos(k+1,true), ck=creditos(k+1,true); const vs=['Mica','Anto','Cele'].map(h=>M.reparto[h]&&isNum(M.reparto[h].valores[k])?M.reparto[h].valores[k]+totalDesc(dk[h])-totalDesc(ck[h]):null).filter(isNum);
     if(vs.length>1 && Math.max(...vs)-Math.min(...vs)>1) out.push({n:2,t:`Repartos distintos en ${MESES[k]}`,d:['Mica','Anto','Cele'].filter(h=>M.reparto[h]).map(h=>h+' '+(valorTxt(M.reparto[h].valores[k])||'—')).join(' · '),ir:'meses',mes:k+1});
   }
   if(masRep.length) out.push({n:3,t:`Se repartió más de lo que se ganó en ${masRep.length} ${masRep.length===1?'mes':'meses'}`,d:masRep.map(x=>MESES[x.k]+' (+'+fmtK(x.dif)+')').join(', ')+'. Sale de la plata que había en la cuenta.',ir:'meses',mes:masRep[masRep.length-1].k+1});
@@ -1095,13 +1095,15 @@ const idxMes=(a,m)=>a*12+m;
 function cuotaDe(t){ return Math.round(t.monto/t.cuotas); }
 function cuotasHasta(t,m){ const n=idxMes(M.anio,m)-idxMes(t.anio,t.mes)+1; return Math.max(0,Math.min(n,t.cuotas)); }
 function cuotaEnMes(t,m){ const k=idxMes(M.anio,m)-idxMes(t.anio,t.mes); return k>=0&&k<t.cuotas; }
-function descuentos(m){ const out={Mica:[],Anto:[],Cele:[]};
-  (M.tarjeta||[]).forEach(t=>{ if(!t.saldada&&t.tipo!=='alnegocio'&&cuotaEnMes(t,m)&&out[t.quien]) out[t.quien].push(t); });
+// ya se aplicó en un reparto de este mes (o antes): no se vuelve a descontar ni a devolver
+const faltaEnMes=(t,m)=>cuotaEnMes(t,m)&&t.descontadas<cuotasHasta(t,m);
+function descuentos(m,todas){ const ok=(t,m)=>todas?cuotaEnMes(t,m):faltaEnMes(t,m); const out={Mica:[],Anto:[],Cele:[]};
+  (M.tarjeta||[]).forEach(t=>{ if(!t.saldada&&t.tipo!=='alnegocio'&&ok(t,m)&&out[t.quien]) out[t.quien].push(t); });
   return out; }
 const totalDesc = l => sum(l.map(cuotaDe));
 // lo que le devuelven a quien prestó: préstamos entre hermanas, o plata que una le puso al negocio
-function creditos(m){ const out={Mica:[],Anto:[],Cele:[]};
-  (M.tarjeta||[]).forEach(t=>{ if(t.saldada||!cuotaEnMes(t,m)) return;
+function creditos(m,todas){ const ok=(t,m)=>todas?cuotaEnMes(t,m):faltaEnMes(t,m); const out={Mica:[],Anto:[],Cele:[]};
+  (M.tarjeta||[]).forEach(t=>{ if(t.saldada||!ok(t,m)) return;
     if(t.tipo==='hermana'&&out[t.de]) out[t.de].push(t);
     if(t.tipo==='alnegocio'&&out[t.quien]) out[t.quien].push(t); });
   return out; }
