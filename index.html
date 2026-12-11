@@ -766,7 +766,7 @@ function revisar(m){
   if(atr.length) out.push({n:3,t:`${atr.length} ${atr.length===1?'cosa atrasada':'cosas atrasadas'} de meses anteriores`,d:[...new Set(atr.map(p=>p.f.concepto))].slice(0,4).join(', '),ir:'cargar'});
   for(let k=0;k<m;k++){ const n=numeros(k+1);
     if(n.totalRep+n.fondo>n.g+1 && n.totalRep) masRep.push({k,dif:n.totalRep+n.fondo-n.g});
-    const dk=descuentos(k+1,true), ck=creditos(k+1,true); const vs=['Mica','Anto','Cele'].map(h=>M.reparto[h]&&isNum(M.reparto[h].valores[k])?M.reparto[h].valores[k]+totalDesc(dk[h])-totalDesc(ck[h]):null).filter(isNum);
+    const dk=descuentos(k+1), ck=creditos(k+1); const vs=['Mica','Anto','Cele'].map(h=>M.reparto[h]&&isNum(M.reparto[h].valores[k])?M.reparto[h].valores[k]+totalDesc(dk[h])-totalDesc(ck[h]):null).filter(isNum);
     if(vs.length>1 && Math.max(...vs)-Math.min(...vs)>1) out.push({n:2,t:`Repartos distintos en ${MESES[k]}`,d:['Mica','Anto','Cele'].filter(h=>M.reparto[h]).map(h=>h+' '+(valorTxt(M.reparto[h].valores[k])||'—')).join(' · '),ir:'meses',mes:k+1});
   }
   if(masRep.length) out.push({n:3,t:`Se repartió más de lo que se ganó en ${masRep.length} ${masRep.length===1?'mes':'meses'}`,d:masRep.map(x=>MESES[x.k]+' (+'+fmtK(x.dif)+')').join(', ')+'. Sale de la plata que había en la cuenta.',ir:'meses',mes:masRep[masRep.length-1].k+1});
@@ -912,6 +912,17 @@ function conectarSaldo(){
     if(await anotar([], S?'Saldo corregido':'Saldo del banco anotado', null, {saldo:{saldo:v, ent:mv.ent, sal:mv.sal, antes:S?Math.round(S.saldo):null, nota:$('sb-nota').value.trim()||(S?'':'Saldo inicial')}})){ saldoForm=false; render(); } };
 }
 
+// lo que se puede repartir hoy = saldo real del banco − todo lo que falta pagar − lo que falta apartar para el fondo − lo que el negocio tiene que devolver
+const FONDO_PESOS = 250000;
+function estimPago(p){ if(/santa elena/i.test(p.f.concepto)&&factura(p.mes).completa) return factura(p.mes).total; const u=ultimo(p.f,p.mes); return u?+u.v:null; }
+function repartible(m){
+  const todo=pendientes(m).filter(p=>esPago(p.f)), pagar=sum(todo.map(p=>estimPago(p)||0));
+  const n=numeros(m), fondo=Math.max(0,FONDO_PESOS-(n.fondo||0));
+  const c=creditos(m,true), alNeg=[].concat(c.Mica,c.Anto,c.Cele).filter(t=>t.tipo==='alnegocio'), dev=totalDesc(alNeg);
+  const S=saldoBanco();
+  return {S, pagar, fondo, alNeg, dev, libre: S?S.saldo-pagar-fondo-dev:null};
+}
+
 // Versión B: los pendientes son una tabla y el monto se escribe ahí mismo
 function vCargarB(){
   const m=mesSel, n=numeros(m), todo=pendientes(m), pend=todo.filter(p=>p.mes===m), viejos=todo.filter(p=>p.mes!==m);
@@ -921,11 +932,13 @@ function vCargarB(){
     lista.forEach(p=>{ const x=g.find(y=>y.f===p.f); if(x) x.meses.push(p.mes); else g.push({f:p.f,meses:[p.mes]}); });
     return `<p class="viejos">(De otros meses se debe: ${g.map(x=>`<button type="button" class="btn link" data-fila="${x.f.fila}" data-mes="${x.meses[0]}" data-tipo="${esCobro(x.f)?'ingreso':'pago'}">${esc(x.f.concepto)} ${x.meses.map(k=>MES_C[k-1].toLowerCase()).join(', ')}</button>`).join(' · ')})</p>`; };
   // monto estimado de cada pendiente: lo que se escribió en el casillero, o el sugerido (último pago)
-  const estim=p=>{ if(/santa elena/i.test(p.f.concepto)&&factura(p.mes).completa) return factura(p.mes).total; const u=ultimo(p.f,p.mes); return u?+u.v:null; };
-  const totalPagar=(items,vj)=>{ const t=[...items,...vj].reduce((a,p)=>a+(estim(p)||0),0), S=saldoBanco();
+  const estim=estimPago;
+  const totalPagar=(items,vj)=>{ const t=[...items,...vj].reduce((a,p)=>a+(estim(p)||0),0), R=repartible(m);
     return `<div class="totbox" id="tot-pagar" data-otros="${vj.reduce((a,p)=>a+(estim(p)||0),0)}">
       <div class="fila"><span>Total a pagar</span><b id="tp-tot">${fmt(t)}</b></div>
-      ${S?`<div class="fila rep"><span>Lo que se puede repartir</span><b id="tp-rep" data-saldo="${S.saldo}" class="${S.saldo-t<0?'neg':''}">${fmt(S.saldo-t)}</b></div>`:''}
+      ${R.S&&R.fondo?`<div class="fila"><span>Ahorro del mes</span><b>${fmt(R.fondo)}</b></div>`:''}
+      ${R.S&&R.dev?`<div class="fila"><span>Devolver ${R.alNeg.map(x=>'a '+esc(x.quien)).join(' y ')}</span><b>${fmt(R.dev)}</b></div>`:''}
+      ${R.S?`<div class="fila rep"><span>Lo que se puede repartir</span><b id="tp-rep" data-saldo="${R.S.saldo-R.fondo-R.dev}" class="${R.libre<0?'neg':''}">${fmt(R.libre)}</b></div>`:''}
     </div>`; };
   const tabla=(titulo,items,vj)=>`<section><div class="sec-head"><h2>${titulo}</h2><span class="pill ${items.length?'s2':vj.length?'s3':'s1'}">${items.length?items.length+' de '+MESES[m-1]:'Al día en '+MESES[m-1]}</span></div>
     ${items.length?`<div class="card qlist">${items.map(p=>{ const u=ultimo(p.f,p.mes);
@@ -1097,12 +1110,12 @@ function cuotasHasta(t,m){ const n=idxMes(M.anio,m)-idxMes(t.anio,t.mes)+1; retu
 function cuotaEnMes(t,m){ const k=idxMes(M.anio,m)-idxMes(t.anio,t.mes); return k>=0&&k<t.cuotas; }
 // ya se aplicó en un reparto de este mes (o antes): no se vuelve a descontar ni a devolver
 const faltaEnMes=(t,m)=>cuotaEnMes(t,m)&&t.descontadas<cuotasHasta(t,m);
-function descuentos(m,todas){ const ok=(t,m)=>todas?cuotaEnMes(t,m):faltaEnMes(t,m); const out={Mica:[],Anto:[],Cele:[]};
+function descuentos(m,soloFalta){ const ok=(t,m)=>soloFalta?faltaEnMes(t,m):cuotaEnMes(t,m); const out={Mica:[],Anto:[],Cele:[]};
   (M.tarjeta||[]).forEach(t=>{ if(!t.saldada&&t.tipo!=='alnegocio'&&ok(t,m)&&out[t.quien]) out[t.quien].push(t); });
   return out; }
 const totalDesc = l => sum(l.map(cuotaDe));
 // lo que le devuelven a quien prestó: préstamos entre hermanas, o plata que una le puso al negocio
-function creditos(m,todas){ const ok=(t,m)=>todas?cuotaEnMes(t,m):faltaEnMes(t,m); const out={Mica:[],Anto:[],Cele:[]};
+function creditos(m,soloFalta){ const ok=(t,m)=>soloFalta?faltaEnMes(t,m):cuotaEnMes(t,m); const out={Mica:[],Anto:[],Cele:[]};
   (M.tarjeta||[]).forEach(t=>{ if(t.saldada||!ok(t,m)) return;
     if(t.tipo==='hermana'&&out[t.de]) out[t.de].push(t);
     if(t.tipo==='alnegocio'&&out[t.quien]) out[t.quien].push(t); });
@@ -1219,8 +1232,17 @@ function vRepartos(){
   const desc = descuentos(m), cred = creditos(m), todos=[].concat(desc.Mica,desc.Anto,desc.Cele), pozoTj = totalDesc(todos.filter(t=>t.tipo==='tarjeta'));
   const alNeg = [].concat(cred.Mica,cred.Anto,cred.Cele).filter(t=>t.tipo==='alnegocio'), devNeg = totalDesc(alNeg);
   const descTot = totalDesc(todos)+devNeg;
-  const libre = Math.max(0,n.g-aysaPend-fondoPesosMeta);
-  const sug = Math.floor(Math.max(0,libre+pozoTj-devNeg)/3/10000)*10000;
+  const R = repartible(m);
+  let libre, pozoV=pozoTj, alNegV=alNeg, devV=devNeg, base=0;
+  if(R.S){ // con el saldo del banco: lo que ya se repartió ya salió de la cuenta; solo cuenta lo que falta descontar o devolver
+    const dF=descuentos(m,true), tF=[].concat(dF.Mica,dF.Anto,dF.Cele);
+    pozoV=totalDesc(tF.filter(t=>t.tipo==='tarjeta')); alNegV=R.alNeg; devV=R.dev;
+    libre=Math.max(0,R.S.saldo-R.pagar-R.fondo);
+    const h0=['Mica','Anto','Cele'].find(h=>M.reparto[h]&&isNum(M.reparto[h].valores[i]));
+    if(h0){ const ya=t=>!faltaEnMes(t,m); base=M.reparto[h0].valores[i]+totalDesc(desc[h0].filter(ya))-totalDesc(cred[h0].filter(ya)); }
+  } else libre=Math.max(0,n.g-aysaPend-fondoPesosMeta);
+  const extra=Math.max(0,libre+pozoV-devV);
+  const sug = Math.floor((base+extra/3)/10000)*10000;
   const rep=M.reparto, hermanas=['Mica','Anto','Cele'].filter(h=>rep[h]);
   const origen = store.get('origen','Santa Elena');
   const fondoEn = store.get('fondoEn','usd');
@@ -1233,7 +1255,7 @@ function vRepartos(){
   const histo = (lista) => lista.length?`<div class="hist">${lista.map(r=>`<div><span><i class="ok-tick">✓</i>${esc(String(r.fecha).split(',')[0])}</span><span>${esc(r.detalle)}</span><span class="muted">${esc(String(r.quien).split('@')[0])}</span></div>`).join('')}</div>`:'';
   $('app').innerHTML = `
   <div class="stats">
-    ${stat('Sugerido para cada una',sug,'Redondeado para abajo a $10.000','hi')}
+    ${stat('Sugerido para cada una',sug,base?`Ya tienen ${fmt(base)} · redondeado a $10.000`:'Redondeado para abajo a $10.000','hi')}
     ${stat('Ya repartido a cada una',n.porUna,n.porUna?'':'Nada anotado todavía',n.porUna?'ok':'warn')}
     ${stat('Fondo en '+MESES[i],n.fondo,n.fondo?(usdMesTxt?usdMesTxt+' en dólares':'en pesos'):'Nada apartado todavía',!n.fondo?'bad':usdAhorrado(i)>=META_USD-0.5?'ok':'warn')}
     ${stat('Fondo acumulado',M.fondoUSD!=null?usd(M.fondoUSD):null,(M.fondoPesos?fmt(M.fondoPesos)+' en pesos':'Nada en pesos'))}
@@ -1241,12 +1263,15 @@ function vRepartos(){
   <div class="two">
     <section><div class="sec-head"><h2>Cuánto repartir en ${MESES[i]}</h2></div>
       <div class="card calc-list">
-        <div><span>Ganancia del mes</span><span class="num">${fmt(n.g)}</span></div>
+        ${R.S?`<div><span>Saldo del banco hoy</span><span class="num">${fmt(R.S.saldo)}</span></div>
+        <div><span>Dejar para pagar <small class="muted">(lo pendiente, también de otros meses)</small></span><span class="num">− ${fmt(R.pagar)}</span></div>
+        <div><span>Ahorro del mes <small class="muted">${R.fondo<FONDO_PESOS?'(lo que falta apartar)':''}</small></span><span class="num">− ${fmt(R.fondo)}</span></div>`
+        :`<div><span>Ganancia del mes <small class="muted">(falta anotar el saldo del banco)</small></span><span class="num">${fmt(n.g)}</span></div>
         <div><span>Dejar para AySA <small class="muted">${aysaPend?'(factura estimada)':'(ya está pagada)'}</small></span><span class="num">− ${fmt(aysaPend)}</span></div>
-        <div><span>Apartar para el fondo <small class="muted">(${usd(usdMeta)})</small></span><span class="num">− ${fmt(fondoPesosMeta)}</span></div>
-        ${pozoTj?`<div><span>Compras personales con la tarjeta <small class="muted">(vuelven al pozo)</small></span><span class="num">+ ${fmt(pozoTj)}</span></div>`:''}
-        ${alNeg.map(t=>`<div><span>Devolverle a ${esc(t.quien)} <small class="muted">(le prestó al negocio: ${esc(t.que)})</small></span><span class="num">− ${fmt(cuotaDe(t))}</span></div>`).join('')}
-        <div><span>Se puede repartir</span><span class="num">${fmt(Math.max(0,libre+pozoTj-devNeg))}</span></div>
+        <div><span>Apartar para el fondo <small class="muted">(${usd(usdMeta)})</small></span><span class="num">− ${fmt(fondoPesosMeta)}</span></div>`}
+        ${pozoV?`<div><span>Compras personales con la tarjeta <small class="muted">(vuelven al pozo)</small></span><span class="num">+ ${fmt(pozoV)}</span></div>`:''}
+        ${alNegV.map(t=>`<div><span>Devolverle a ${esc(t.quien)} <small class="muted">(le prestó al negocio: ${esc(t.que)})</small></span><span class="num">− ${fmt(cuotaDe(t))}</span></div>`).join('')}
+        <div><span>${R.S?'Lo que se puede repartir':'Se puede repartir'}</span><span class="num">${fmt(extra)}</span></div>
       </div></section>
     <section><div class="sec-head"><h2>Anotar el reparto</h2><p>${descTot?'A quien tiene algo a descontar se le resta su parte.':'Mismo monto para '+hermanas.join(', ')+'.'}</p></div>
       <form class="card form" id="f-rep">
