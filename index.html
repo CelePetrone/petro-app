@@ -928,13 +928,14 @@ function vCargarB(){
     ${stat('Pendientes de '+MESES[m-1],String(pend.length+fac),viejos.length?`(${viejos.length} de otros meses)`:'',pend.length+fac?'warn':viejos.length?'bad':'ok')}
   </div>
   ${saldoHTML()}
-  ${facturaHTML(m)}
+  ${fac?facturaHTML(m):''}
   ${tabla('Para cobrar',pend.filter(p=>esCobro(p.f)),viejos.filter(p=>esCobro(p.f)))}
   ${tabla('Para pagar',pend.filter(p=>esPago(p.f)),viejos.filter(p=>esPago(p.f)))}
   <section><div class="sec-head"><h2>Próximos ajustes de alquiler</h2></div><div class="card">${ajustesHTML()}</div></section>
   <section><div class="sec-head"><h2>Cargar otra cosa</h2><p>Algo que no está en la lista, o corregir un mes.</p></div>
     <form class="card form" id="f-cg" style="max-width:560px"></form></section>
-  ${revisarHTML(m)}`;
+  ${revisarHTML(m)}
+  ${fac?'':facturaHTML(m)}`;
   $('app').querySelectorAll('form.q').forEach(F=>{
     const f=M.filas.find(x=>x.fila===+F.dataset.fila), mes=+F.dataset.mes;
     const ir=async valor=>{ if(ocupado) return; await anotar([{fila:f.fila,mes,concepto:f.concepto,valor}], `${f.concepto} · ${MESES[mes-1]}: anotado`); };
