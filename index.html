@@ -320,6 +320,11 @@ table.t{width:100%;border-collapse:collapse;font-size:.84rem}
 .ok-t{color:var(--ok)}
 .viejos{margin:2px 4px 0;font-size:.78rem;color:var(--muted);line-height:1.6}
 .viejos .btn.link{font-size:.78rem;font-weight:500;color:var(--bad)}
+.tot-pagar{max-width:560px;margin-top:10px;display:grid;gap:6px}
+.tot-pagar .fila{display:flex;justify-content:space-between;gap:12px}
+.tot-pagar .fila b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tot-pagar .fila.gran{border-top:1px solid var(--line);padding-top:8px;margin-top:2px;font-size:1.08rem}
+.tot-pagar .fila.gran b{font-size:1.25rem}
 .tj-acc{grid-column:1/-1;display:flex;gap:16px;margin-top:4px}
 .tj-acc .btn.link{font-size:.8rem}
 .btn.link.danger-l{color:var(--bad)}
@@ -910,6 +915,18 @@ function vCargarB(){
   const deOtros=lista=>{ if(!lista.length) return ''; const g=[];
     lista.forEach(p=>{ const x=g.find(y=>y.f===p.f); if(x) x.meses.push(p.mes); else g.push({f:p.f,meses:[p.mes]}); });
     return `<p class="viejos">(De otros meses se debe: ${g.map(x=>`<button type="button" class="btn link" data-fila="${x.f.fila}" data-mes="${x.meses[0]}" data-tipo="${esCobro(x.f)?'ingreso':'pago'}">${esc(x.f.concepto)} ${x.meses.map(k=>MES_C[k-1].toLowerCase()).join(', ')}</button>`).join(' · ')})</p>`; };
+  // monto estimado de cada pendiente: lo que se escribió en el casillero, o el sugerido (último pago)
+  const estim=p=>{ if(/santa elena/i.test(p.f.concepto)&&factura(p.mes).completa) return factura(p.mes).total; const u=ultimo(p.f,p.mes); return u?+u.v:null; };
+  const totalPagar=(items,vj)=>{ if(!items.length&&!vj.length) return '';
+    const suma=l=>l.reduce((a,p)=>a+(estim(p)||0),0), sin=[...items,...vj].filter(p=>estim(p)==null).map(p=>esc(p.f.concepto)+' '+MES_C[p.mes-1].toLowerCase());
+    const a=suma(items), b=suma(vj), t=a+b, S=saldoBanco();
+    return `<div class="card tot-pagar" id="tot-pagar" data-base-mes="${a}" data-base-otros="${b}">
+      <div class="fila"><span>Pendiente de ${MESES[m-1]} (${items.length})</span><b id="tp-mes">${fmt(a)}</b></div>
+      ${vj.length?`<div class="fila"><span>De otros meses (${vj.length})</span><b>${fmt(b)}</b></div>`:''}
+      <div class="fila gran"><span>Total a dejar en la cuenta</span><b id="tp-tot">${fmt(t)}</b></div>
+      ${S?`<div class="fila"><span class="muted">Con el saldo de hoy (${fmt(S.saldo)}) quedaría para repartir</span><b id="tp-rep" class="${S.saldo-t<0?'neg':''}" data-saldo="${S.saldo}">${fmt(S.saldo-t)}</b></div>`:''}
+      <small class="muted">Calculado con el último monto pagado de cada cosa${sin.length?` · No suman porque no tienen monto anterior: ${sin.join(', ')}`:''}. Si escribís un monto arriba, se actualiza.</small>
+    </div>`; };
   const tabla=(titulo,items,vj)=>`<section><div class="sec-head"><h2>${titulo}</h2><span class="pill ${items.length?'s2':vj.length?'s3':'s1'}">${items.length?items.length+' de '+MESES[m-1]:'Al día en '+MESES[m-1]}</span></div>
     ${items.length?`<div class="card qlist">${items.map(p=>{ const u=ultimo(p.f,p.mes);
       const ph = /santa elena/i.test(p.f.concepto)&&factura(p.mes).completa ? nro(factura(p.mes).total) : u?nro(u.v):'Monto';
@@ -919,7 +936,7 @@ function vCargarB(){
         <input type="text" inputmode="decimal" autocomplete="off" aria-label="Monto de ${esc(p.f.concepto)}" placeholder="${ph}">
         <button class="btn primary" type="submit">Anotar</button>
         <select aria-label="Otra opción"><option value="">···</option><option value="inquilino">Lo pagó el inquilino</option><option value="no corresponde">No corresponde</option><option value="pagado">Pagado (sin monto)</option></select>
-      </form>`; }).join('')}</div>`:''}${deOtros(vj)}</section>`;
+      </form>`; }).join('')}</div>`:''}${deOtros(vj)}${titulo==='Para pagar'?totalPagar(items,vj):''}</section>`;
   $('app').innerHTML=`
   <div class="stats">
     ${stat('Cobrado en '+MESES[m-1],n.c,'',pend.some(p=>esCobro(p.f))?'warn':'ok')}
@@ -942,6 +959,14 @@ function vCargarB(){
       if(v==null||isNaN(v)){ toast('Escribí un monto. Ejemplo: 290.852',true); inp.focus(); return; } ir(v); };
     F.querySelector('select').onchange=e=>{ if(e.target.value) ir(e.target.value); };
   });
+  // el total de 'Para pagar' usa lo que se escribe en los casilleros
+  const TP=$('tot-pagar');
+  if(TP){ const fs=[...$('app').querySelectorAll('form.q')].filter(F=>esPago(M.filas.find(x=>x.fila===+F.dataset.fila)));
+    const upd=()=>{ let a=0; fs.forEach(F=>{ const i=F.querySelector('input'), v=parseMonto(i.value);
+        if(v!=null&&!isNaN(v)) a+=v; else { const w=parseMonto(i.placeholder); if(w!=null&&!isNaN(w)) a+=w; } });
+      const t=a+(+TP.dataset.baseOtros); $('tp-mes').textContent=fmt(a); $('tp-tot').textContent=fmt(t);
+      const r=$('tp-rep'); if(r){ const x=+r.dataset.saldo-t; r.textContent=fmt(x); r.classList.toggle('neg',x<0); } };
+    fs.forEach(F=>F.querySelector('input').addEventListener('input',upd)); }
   $('app').querySelectorAll('.viejos button').forEach(b=>b.onclick=()=>{
     cg={tipo:b.dataset.tipo,fila:+b.dataset.fila,mes:+b.dataset.mes}; formCargar();
     $('f-cg').scrollIntoView({behavior:'smooth',block:'center'}); setTimeout(()=>$('cg-monto').focus(),300); });
