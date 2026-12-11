@@ -320,10 +320,11 @@ table.t{width:100%;border-collapse:collapse;font-size:.84rem}
 .ok-t{color:var(--ok)}
 .viejos{margin:2px 4px 0;font-size:.78rem;color:var(--muted);line-height:1.6}
 .viejos .btn.link{font-size:.78rem;font-weight:500;color:var(--bad)}
-.q.tot{border-top:1px solid var(--line);padding:12px 0}
-.q.tot .c{color:var(--muted)} .q.tot .c small{font-size:.74rem}
-.q.tot .tv{display:block;text-align:right;padding:0 13px;color:var(--muted);font-variant-numeric:tabular-nums;font-weight:500}
-@media (max-width:640px){ .q.tot .c{grid-column:2} .q.tot .tv{grid-column:3/5} .q.tot .btn{display:none} }
+.totbox{margin:6px 0 10px auto;width:min(100%,420px);border:1px solid var(--line);border-radius:12px;background:rgba(0,0,0,.12);padding:4px 16px}
+.totbox .fila{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:9px 0;color:var(--muted)}
+.totbox .fila+.fila{border-top:1px solid var(--line-2)}
+.totbox .fila b{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;font-size:1.05rem}
+.totbox .fila.rep b{color:var(--ink)}
 .tj-acc{grid-column:1/-1;display:flex;gap:16px;margin-top:4px}
 .tj-acc .btn.link{font-size:.8rem}
 .btn.link.danger-l{color:var(--bad)}
@@ -916,8 +917,11 @@ function vCargarB(){
     return `<p class="viejos">(De otros meses se debe: ${g.map(x=>`<button type="button" class="btn link" data-fila="${x.f.fila}" data-mes="${x.meses[0]}" data-tipo="${esCobro(x.f)?'ingreso':'pago'}">${esc(x.f.concepto)} ${x.meses.map(k=>MES_C[k-1].toLowerCase()).join(', ')}</button>`).join(' · ')})</p>`; };
   // monto estimado de cada pendiente: lo que se escribió en el casillero, o el sugerido (último pago)
   const estim=p=>{ if(/santa elena/i.test(p.f.concepto)&&factura(p.mes).completa) return factura(p.mes).total; const u=ultimo(p.f,p.mes); return u?+u.v:null; };
-  const totalPagar=(items,vj)=>{ const t=[...items,...vj].reduce((a,p)=>a+(estim(p)||0),0);
-    return `<div class="q tot" id="tot-pagar" data-otros="${vj.reduce((a,p)=>a+(estim(p)||0),0)}"><span></span><span class="c">Total</span><span class="tv" id="tp-tot">${nro(t)}</span><span class="btn primary" aria-hidden="true" style="visibility:hidden">Anotar</span><span></span></div>`; };
+  const totalPagar=(items,vj)=>{ const t=[...items,...vj].reduce((a,p)=>a+(estim(p)||0),0), S=saldoBanco();
+    return `<div class="totbox" id="tot-pagar" data-otros="${vj.reduce((a,p)=>a+(estim(p)||0),0)}">
+      <div class="fila"><span>Total a pagar</span><b id="tp-tot">${fmt(t)}</b></div>
+      ${S?`<div class="fila rep"><span>Lo que se puede repartir</span><b id="tp-rep" data-saldo="${S.saldo}" class="${S.saldo-t<0?'neg':''}">${fmt(S.saldo-t)}</b></div>`:''}
+    </div>`; };
   const tabla=(titulo,items,vj)=>`<section><div class="sec-head"><h2>${titulo}</h2><span class="pill ${items.length?'s2':vj.length?'s3':'s1'}">${items.length?items.length+' de '+MESES[m-1]:'Al día en '+MESES[m-1]}</span></div>
     ${items.length?`<div class="card qlist">${items.map(p=>{ const u=ultimo(p.f,p.mes);
       const ph = /santa elena/i.test(p.f.concepto)&&factura(p.mes).completa ? nro(factura(p.mes).total) : u?nro(u.v):'Monto';
@@ -955,7 +959,7 @@ function vCargarB(){
   const TP=$('tot-pagar');
   if(TP){ const fs=[...$('app').querySelectorAll('form.q')].filter(F=>esPago(M.filas.find(x=>x.fila===+F.dataset.fila)));
     const upd=()=>{ let a=+TP.dataset.otros; fs.forEach(F=>{ const i=F.querySelector('input'), v=parseMonto(i.value), w=parseMonto(i.placeholder);
-        if(v!=null&&!isNaN(v)) a+=v; else if(w!=null&&!isNaN(w)) a+=w; }); $('tp-tot').textContent=nro(a); };
+        if(v!=null&&!isNaN(v)) a+=v; else if(w!=null&&!isNaN(w)) a+=w; }); $('tp-tot').textContent=fmt(a); const r=$('tp-rep'); if(r){ const x=+r.dataset.saldo-a; r.textContent=fmt(x); r.classList.toggle('neg',x<0); } };
     fs.forEach(F=>F.querySelector('input').addEventListener('input',upd)); }
   $('app').querySelectorAll('.viejos button').forEach(b=>b.onclick=()=>{
     cg={tipo:b.dataset.tipo,fila:+b.dataset.fila,mes:+b.dataset.mes}; formCargar();
